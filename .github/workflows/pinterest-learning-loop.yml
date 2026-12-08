@@ -73,8 +73,14 @@ jobs:
               body = json.load(stream)
           summary = {
               "ok": body.get("ok"),
+              "run_id": body.get("run_id"),
+              "pins_selected": body.get("pins_selected"),
               "pins_checked": body.get("pins_checked"),
+              "pins_succeeded": body.get("pins_succeeded"),
+              "pins_failed": body.get("pins_failed"),
+              "pins_deferred": body.get("pins_deferred"),
               "snapshots_saved": body.get("snapshots_saved"),
+              "failure_summary": body.get("failure_summary"),
               "period": body.get("period"),
               "aggregate_metrics": body.get("aggregate_metrics"),
               "learning_status": body.get("learning_status"),

@@ -9,13 +9,18 @@ def test_learning_loop_filters_published_pins_by_account(monkeypatch):
         def __enter__(self): return self
         def __exit__(self, *_args): return False
         def execute(self, query, params=None):
-            assert "status = 'succeeded'" in query
-            assert "account_id = %s" in query
-            assert params == ("pinterest:account-a",)
-            return type("Result", (), {"fetchall": lambda self: []})()
+            if "INSERT INTO learning_loop_runs" in query:
+                return type("Result", (), {"fetchone": lambda self: {"id": 101}})()
+            if "SELECT id AS publication_id" in query:
+                assert "status = 'succeeded'" in query
+                assert "account_id = %s" in query
+                assert params == ("pinterest:account-a",)
+                return type("Result", (), {"fetchall": lambda self: []})()
+            return type("Result", (), {})()
 
     monkeypatch.setattr(database, "connection", lambda: FakeConnection())
     result = learning.run_learning_loop(learning.LearningRequest(account_id="pinterest:account-a"))
+    assert result["run_id"] == 101
     assert result["pins_checked"] == 0
     assert result["model_trained"] is False
     assert result["learning_status"] == "waiting_for_published_pins"
@@ -30,6 +35,8 @@ def test_learning_loop_parses_documented_pinterest_summary_metrics(monkeypatch):
         def __enter__(self): return self
         def __exit__(self, *_args): return False
         def execute(self, query, params=None):
+            if "INSERT INTO learning_loop_runs" in query:
+                return type("Result", (), {"fetchone": lambda self: {"id": 102}})()
             if "SELECT id AS publication_id" in query:
                 assert "account_id = %s" in query
                 assert params == ("pinterest:account-a",)
@@ -55,7 +62,7 @@ def test_learning_loop_parses_documented_pinterest_summary_metrics(monkeypatch):
         def __init__(self, *args, **kwargs): pass
         def __enter__(self): return self
         def __exit__(self, *_args): return False
-        def get(self, url, *, headers, params):
+        def get(self, url, *, headers, params, timeout=None):
             assert url.endswith("/pins/pin-123/analytics")
             assert headers["Authorization"] == "Bearer private-token"
             assert params["metric_types"] == "IMPRESSION,SAVE,PIN_CLICK,OUTBOUND_CLICK"
@@ -70,7 +77,9 @@ def test_learning_loop_parses_documented_pinterest_summary_metrics(monkeypatch):
     assert result["aggregate_metrics"]["saves"] == 8
     assert result["aggregate_metrics"]["outbound_clicks"] == 5
     assert result["pin_results"][0]["outbound_click_rate"] == 0.05
-    assert len(writes) == 1
+    snapshot_writes = [(query, params) for query, params in writes if "INSERT INTO pin_analytics_snapshots" in query]
+    assert len(snapshot_writes) == 1
+    assert result["run_id"] == 102
     assert result["model_trained"] is False
 
 
@@ -83,6 +92,8 @@ def test_missing_requested_metric_is_persisted_as_unknown(monkeypatch):
         def __enter__(self): return self
         def __exit__(self, *_args): return False
         def execute(self, query, params=None):
+            if "INSERT INTO learning_loop_runs" in query:
+                return type("Result", (), {"fetchone": lambda self: {"id": 103}})()
             if "SELECT id AS publication_id" in query:
                 return type("Rows", (), {"fetchall": lambda self: [{
                     "publication_id": 7, "product_id": 2, "content_version_id": 3,
@@ -114,8 +125,9 @@ def test_missing_requested_metric_is_persisted_as_unknown(monkeypatch):
     assert result["aggregate_metrics"]["saves"] is None
     assert result["aggregate_metrics"]["outbound_clicks"] is None
     assert "private-token" not in str(result)
-    assert len(writes) == 1
-    assert '"save": null' in writes[0][1][4]
+    snapshot_writes = [(query, params) for query, params in writes if "INSERT INTO pin_analytics_snapshots" in query]
+    assert len(snapshot_writes) == 1
+    assert '"save": null' in snapshot_writes[0][1][4]
 
 
 def test_learning_loop_parses_top_level_summary_metrics_and_keeps_omitted_metrics_unknown(monkeypatch):
@@ -127,6 +139,8 @@ def test_learning_loop_parses_top_level_summary_metrics_and_keeps_omitted_metric
         def __enter__(self): return self
         def __exit__(self, *_args): return False
         def execute(self, query, params=None):
+            if "INSERT INTO learning_loop_runs" in query:
+                return type("Result", (), {"fetchone": lambda self: {"id": 104}})()
             if "SELECT id AS publication_id" in query:
                 return type("Rows", (), {"fetchall": lambda self: [{
                     "publication_id": 8, "product_id": 2, "content_version_id": 3,
@@ -159,5 +173,6 @@ def test_learning_loop_parses_top_level_summary_metrics_and_keeps_omitted_metric
     assert result["aggregate_metrics"]["saves"] == 9
     assert result["pin_results"][0]["metrics"]["outbound_click"] is None
     assert result["aggregate_metrics"]["outbound_clicks"] is None
-    assert len(writes) == 1
-    assert '"outbound_click": null' in writes[0][1][4]
+    snapshot_writes = [(query, params) for query, params in writes if "INSERT INTO pin_analytics_snapshots" in query]
+    assert len(snapshot_writes) == 1
+    assert '"outbound_click": null' in snapshot_writes[0][1][4]
