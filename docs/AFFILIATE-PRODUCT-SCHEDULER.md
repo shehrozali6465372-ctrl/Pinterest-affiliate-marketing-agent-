@@ -1,5 +1,38 @@
 # Affiliate Product URL Manager and 30-Day Scheduler
 
+## Current operational status — 2026-12-09 (authoritative)
+
+This section supersedes the historical verification boundary and milestone snapshot below.
+
+### P0 expired-schedule claim guard
+
+- Production `main` remains at `2fd07669d19e68d73099c9e3f589e2db8ca87078`; the P0 fix is isolated on `fix/expired-schedule-claim-guard` at `69b087672773bd56ebc2a4dff532649bc422ca73`.
+- PR #78 is OPEN and READY FOR REVIEW (not merged): https://github.com/shehrozali6465372-ctrl/Pinterest-affiliate-marketing-agent-/pull/78.
+- Worker candidates now require the current date in the schedule's IANA timezone and each job's `local_run_date` to be within the inclusive schedule window. The worker re-checks the window before calling the publication workflow and releases a boundary-expired claim without consuming an attempt or contacting Pinterest.
+- Candidate selection locks both the job and schedule rows with `FOR UPDATE ... SKIP LOCKED`, coordinating with concurrent schedule pause/status changes.
+
+### Verification evidence
+
+- GitHub Actions Python tests run #677 (`48188554800`): 169 passed, 20 skipped.
+- GitHub Actions Python CI run #797 (`48188554837`): 188 passed, 1 skipped; disposable PostgreSQL expiry and schedule-lock concurrency integration tests ran and passed.
+- Bandit static security scan: passed.
+- `pip-audit`: No known vulnerabilities found.
+- Local `compileall`, `git diff --check`, and focused scheduler tests: passed (9 tests).
+- The one remaining skipped test in Python CI is unrelated to this scheduler regression.
+
+### Production boundary — unchanged
+
+- Production schedule #2 remains `active` with `ends_on=2026-12-04` in `America/New_York`.
+- Last read-only Neon count: 93 succeeded, 1 failed, 51 queued; all 51 queued jobs were overdue. Oldest queued `run_at` was `2026-11-25T02:00:00Z`; newest was `2026-12-05T02:00:00Z`.
+- The P0 fix has NOT been merged or deployed. No production job was claimed, cancelled, expired, held, or otherwise changed by this work.
+- No production database write, scheduler dispatch, Pinterest API write, deployment, migration, or PR merge was performed. The 51 queued jobs must remain untouched until the owner approves their operational disposition after the safe policy is released.
+- Render's Agent service remains on Free plan with auto-deploy from `main`; its latest inspected live deployment is still commit `2fd07669d19e68d73099c9e3f589e2db8ca87078`.
+
+### Next release gate
+
+Keep PR #78 unmerged until review is complete. Merge, deploy, and any production disposition of the 51 overdue jobs require separate explicit owner approval. After the approved deployment, verify the live service commit and confirm the expired schedule is not claimable before considering any owner-approved disposition for the queued records.
+
+
 ## Target behaviour
 - Register up to 10 affiliate product sources for one schedule.
 - Preserve each affiliate URL exactly as submitted, including tracking query parameters.
