@@ -31,7 +31,7 @@ Provider request IDs are accepted only from an allowlist of request-ID headers, 
 - Analytics GET requests are idempotent and use at most 3 attempts per Pin.
 - Retryable responses are HTTP 429 and 5xx; timeouts and transport errors also receive bounded retries.
 - `Retry-After` is respected. Values above the 8-second retry cap are not retried in this run.
-- The entire Learning Loop request has an 85-second budget, below the workflow's 100-second curl timeout.
+- The entire Learning Loop request has an 85-second budget. The workflow HTTP timeout is 180 seconds and its job timeout remains 5 minutes, allowing for the Render Free cold start plus bounded processing.
 - Per-request timeout is bounded by both the configured 10-second request timeout and the remaining run budget.
 - Pins not attempted before the deadline are durably marked `deferred`; a Pin with an attempted request whose retry cannot fit the remaining budget is marked failed with a safe retry-budget code.
 

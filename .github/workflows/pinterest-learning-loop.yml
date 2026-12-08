@@ -45,7 +45,8 @@ jobs:
           status="$(curl --silent --show-error \
             --output "$response_file" \
             --write-out '%{http_code}' \
-            --max-time 100 \
+            # Allow for the Render Free cold start plus the bounded 85-second run.
+            --max-time 180 \
             --request POST "$AGENT_BASE_URL/learning-loop/run" \
             --header "X-API-Key: $APP_API_KEY" \
             --header 'Content-Type: application/json' \
