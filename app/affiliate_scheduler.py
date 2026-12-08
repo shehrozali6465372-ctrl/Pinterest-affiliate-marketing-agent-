@@ -19,6 +19,22 @@ from app.database import connection
 router = APIRouter(prefix="/affiliate-scheduler", tags=["affiliate-scheduler"])
 DEFAULT_POSTING_TIMES = (time(9, 0), time(12, 0), time(15, 0), time(18, 0), time(21, 0))
 
+
+def _schedule_window_is_open(
+    timezone_name: str,
+    starts_on: date,
+    ends_on: date,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Return whether the campaign's inclusive date window is open locally."""
+    current = now or datetime.now(ZoneInfo("UTC"))
+    if current.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    local_today = current.astimezone(ZoneInfo(timezone_name)).date()
+    return starts_on <= local_today <= ends_on
+
+
 def _complete_schedule_if_terminal(conn, schedule_id: int) -> None:
     conn.execute(
         """
@@ -254,6 +270,11 @@ def run_one_due_job() -> dict[str, object]:
                     WHERE j.status = 'queued'
                       AND j.run_at <= now()
                       AND s.status = 'active'
+                      -- Campaign dates are inclusive in the schedule's IANA timezone.
+                      -- Keep both the current local date and each queued job's planned
+                      -- local date inside the configured campaign window.
+                      AND (now() AT TIME ZONE s.timezone)::date BETWEEN s.starts_on AND s.ends_on
+                      AND j.local_run_date BETWEEN s.starts_on AND s.ends_on
                       AND (
                         SELECT count(*)
                         FROM affiliate_pin_jobs day_jobs
@@ -262,7 +283,8 @@ def run_one_due_job() -> dict[str, object]:
                           AND day_jobs.status IN ('processing', 'succeeded')
                       ) < s.daily_pin_limit
                     ORDER BY j.run_at, j.id
-                    FOR UPDATE OF j SKIP LOCKED
+                    -- Coordinate claims with pause/status changes on the schedule row.
+                    FOR UPDATE OF j, s SKIP LOCKED
                     LIMIT 1
                 )
                 UPDATE affiliate_pin_jobs j
@@ -270,7 +292,7 @@ def run_one_due_job() -> dict[str, object]:
                 FROM candidate c
                 WHERE j.id = c.id
                 RETURNING j.id, j.schedule_id, j.idempotency_key,
-                          j.attempt_count, j.source_id
+                          j.attempt_count, j.source_id, j.local_run_date
                 """
             ).fetchone()
             if not claimed:
@@ -278,6 +300,7 @@ def run_one_due_job() -> dict[str, object]:
             details = conn.execute(
                 """
                 SELECT s.account_id, s.board_name, s.board_description,
+                       s.timezone, s.starts_on, s.ends_on,
                        p.product_name, p.product_details, p.affiliate_url
                 FROM affiliate_publishing_schedules s
                 JOIN affiliate_product_sources p ON p.schedule_id = s.id
@@ -296,6 +319,29 @@ def run_one_due_job() -> dict[str, object]:
                 )
                 _complete_schedule_if_terminal(conn, claimed["schedule_id"])
                 return {"claimed": True, "processed": False, "job_id": claimed["id"], "reason": "source_unavailable"}
+        if (
+            not _schedule_window_is_open(
+                details["timezone"], details["starts_on"], details["ends_on"]
+            )
+            or not details["starts_on"] <= claimed["local_run_date"] <= details["ends_on"]
+        ):
+            # A claim can cross local midnight after the SQL candidate check.
+            # Release it without consuming an attempt or contacting Pinterest.
+            with connection() as conn:
+                conn.execute(
+                    """
+                    UPDATE affiliate_pin_jobs
+                    SET status = 'queued', locked_at = NULL,
+                        attempt_count = GREATEST(attempt_count - 1, 0),
+                        safe_error_code = 'schedule_expired_before_publish'
+                    WHERE id = %s AND status = 'processing'
+                    """,
+                    (claimed["id"],),
+                )
+            return {
+                "claimed": True, "processed": False, "job_id": claimed["id"],
+                "reason": "schedule_expired_before_publish",
+            }
         payload = ProductWorkflowInput(
             product_name=details["product_name"],
             product_details=details["product_details"],
