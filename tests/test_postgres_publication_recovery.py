@@ -684,3 +684,96 @@ def test_checkpoint_cleanup_does_not_clear_a_live_generation_lease(isolated_post
     database.release_workflow_generation(idempotency_key=key, lease_token=token)
     with database.connection() as conn:
         conn.execute("DELETE FROM workflow_generation_reservations WHERE idempotency_key = %s", (key,))
+
+
+def test_learning_loop_writes_durable_run_and_pin_telemetry_on_disposable_postgres(
+    isolated_postgres, monkeypatch,
+):
+    """Use a real disposable DB and a mocked Pinterest GET; no provider write is possible."""
+    from app import learning
+    from app.config import settings
+
+    product = isolated_postgres["product"]
+    content = isolated_postgres["content"]
+    account_id = f"test-learning-{uuid.uuid4().hex}"
+    publication = database.begin_publish_attempt(
+        product_id=product["id"], content_version_id=content["id"],
+        board_id=f"learning-board-{uuid.uuid4().hex}", account_id=account_id,
+    )
+    pin_id = f"learning-pin-{uuid.uuid4().hex}"
+    database.finish_publish_attempt(
+        publication["id"], status="succeeded", pinterest_pin_id=pin_id,
+    )
+
+    class Response:
+        status_code = 200
+        is_success = True
+        headers = {"x-request-id": "ci-learning-request-1"}
+
+        def json(self):
+            return {"summary_metrics": {
+                "IMPRESSION": 12, "SAVE": 2, "PIN_CLICK": 3, "OUTBOUND_CLICK": 1,
+            }}
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def get(self, *args, **kwargs):
+            return Response()
+
+    monkeypatch.setattr(learning, "get_pinterest_credential", lambda _account: {"access_token": "ci-only-token"})
+    monkeypatch.setattr(learning.httpx, "Client", Client)
+    monkeypatch.setattr(settings, "pinterest_api_base_url", "https://api.pinterest.com/v5")
+
+    try:
+        result = learning.run_learning_loop(learning.LearningRequest(account_id=account_id))
+    except Exception:
+        with database.connection() as conn:
+            conn.execute("DELETE FROM learning_loop_runs WHERE account_id = %s", (account_id,))
+        raise
+    assert result["ok"] is True
+    assert result["pins_selected"] == 1
+    assert result["pins_checked"] == 1
+    assert result["pins_succeeded"] == 1
+    assert result["pins_failed"] == 0
+    assert result["snapshots_saved"] == 1
+    assert result["model_trained"] is False
+
+    with database.connection() as conn:
+        run = conn.execute(
+            """SELECT account_id, status, pins_selected, pins_checked, pins_succeeded,
+                      pins_failed, snapshots_saved, safe_error_summary
+               FROM learning_loop_runs WHERE id = %s""",
+            (result["run_id"],),
+        ).fetchone()
+        pin_result = conn.execute(
+            """SELECT pinterest_pin_id, status, provider_request_id, retry_attempts,
+                      snapshot_saved, safe_error_code
+               FROM learning_loop_pin_results WHERE run_id = %s""",
+            (result["run_id"],),
+        ).fetchone()
+        snapshot_count = conn.execute(
+            "SELECT COUNT(*) AS total FROM pin_analytics_snapshots WHERE pinterest_pin_id = %s",
+            (pin_id,),
+        ).fetchone()["total"]
+        conn.execute("DELETE FROM learning_loop_runs WHERE id = %s", (result["run_id"],))
+
+    assert run["account_id"] == account_id
+    assert run["status"] == "succeeded"
+    assert run["pins_selected"] == 1
+    assert run["pins_checked"] == 1
+    assert run["pins_succeeded"] == 1
+    assert run["pins_failed"] == 0
+    assert run["snapshots_saved"] == 1
+    assert run["safe_error_summary"] == {}
+    assert pin_result["pinterest_pin_id"] == pin_id
+    assert pin_result["status"] == "succeeded"
+    assert pin_result["provider_request_id"] == "ci-learning-request-1"
+    assert pin_result["retry_attempts"] == 0
+    assert pin_result["snapshot_saved"] is True
+    assert pin_result["safe_error_code"] is None
+    assert snapshot_count == 1
