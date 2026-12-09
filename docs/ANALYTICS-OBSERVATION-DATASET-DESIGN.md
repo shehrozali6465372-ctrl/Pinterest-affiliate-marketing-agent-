@@ -6,7 +6,7 @@
 
 ## 1. Verified provider contract
 
-The current Learning Loop calls `GET /pins/{pin_id}/analytics` with UTC `start_date`, `end_date`, and `metric_types`. The official Pinterest-generated client schema describes the response as a `PinAnalyticsMetricsResponse` with:
+The current Learning Loop calls `GET /pins/{pin_id}/analytics` with date-only `start_date`, `end_date`, and `metric_types` parameters. On the current `main` baseline, the date values are derived from Python `date.today()` and therefore follow the Render process/host local timezone; they are not guaranteed to be UTC. The official Pinterest-generated client schema describes the response as a `PinAnalyticsMetricsResponse` with:
 
 - `daily_metrics`: an array of dated metric records;
 - `summary_metrics`: metrics aggregated over the requested period;
