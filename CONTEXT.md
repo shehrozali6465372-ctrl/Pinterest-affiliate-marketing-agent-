@@ -360,3 +360,26 @@ This checkpoint supersedes earlier Agent PR/branch status entries above where th
 2. Merge PR #62 only when exact-head checks are green and GitHub permits the protected merge. Then close PR #61 as superseded.
 3. Verify the exact Agent Render deployment commit and read-only health/readiness/diagnostic endpoints after merge.
 4. Do not use a live Pin or Board creation as a test. Do not trigger OAuth refresh; PB-05 remains condition-based until natural refresh is due.
+
+
+## Continuation checkpoint — 2026-12-09 (verified from GitHub, Render and isolated local worktree)
+
+### Exact current engineering state
+- Agent `main` remains at `2fd07669d19e68d73099c9e3f589e2db8ca87078`. Render service `pinterest-affiliate-marketing-agent` (`srv-dbe6psoae00c73c3nhgg`, 3rd Render account workspace) is configured for auto-deploy on commits to `main`; latest listed live deployment `dep-dboumq3m5ojs738e1if0` runs that same `2fd0766` commit on the Free plan. None of the following PR branches are deployed.
+- PR #78 `fix/expired-schedule-claim-guard`: OPEN, ready for review, unmerged; exact head `b696719216bc80c19ba2b70458bdb65842d2bc5c`; Python tests and Python CI passed.
+- PR #79 `fix/learning-loop-failure-telemetry`: OPEN, ready for review, unmerged; exact head `3f9dd70505ad15be79a4949bd0718ff32cee9af1`; Python tests and Python CI passed. Migration 018 is on this branch, not on main/production.
+- PR #80 `docs/analytics-observation-dataset-design`: OPEN, ready for review, unmerged; exact head `e08790b78fa9ec99374b7d4cb661337648afce3e`; Python tests and Python CI passed. Documentation/design only.
+- PR #81 `feat/daily-analytics-observations`: OPEN, stacked on PR #79's branch; commit `5c987f86fbe455f308a65b6c518bac9a3dc1632c`. It adds migration 019 and daily observation ingestion, provider-created timestamp persistence, UTC date boundaries, and parser/persistence tests. GitHub `pytest` check was still IN_PROGRESS at this checkpoint; do not mark it CI-verified until the exact-head check completes.
+
+### Daily analytics implementation verification
+- Isolated local full suite: **190 passed, 20 skipped**, one existing Starlette/httpx deprecation warning. `compileall` and `git diff --check` passed.
+- The local skipped tests include disposable-PostgreSQL integration tests because this worktree had no `TEST_DATABASE_URL`. GitHub Actions PostgreSQL integration remains required for PR #81.
+- Existing `pin_analytics_snapshots` is preserved. Daily rows preserve UTC provider dates and provider `data_status`; missing values remain null, unknown statuses are retained, and duplicate/conflicting/malformed records fail closed.
+- New `pinterest_created_at` is populated from the Pin create response or best-effort read-only Pin detail lookup. Existing publications are not backfilled; no local publication timestamp is substituted.
+- Predictive training remains disabled. No model was trained and no production analytics ingestion was invoked.
+
+### Production and safety boundary
+- No PR was merged; no production migration 018/019 was applied; no Render deploy, production database write, production Learning Loop invocation, credential change, OAuth refresh, Pin creation, Board creation, or Pinterest write was performed in this continuation.
+- PR #77 remains open/unmerged. Its release gates must be reconciled against current operational evidence before any production release claim.
+- The prior `PB03-STATUS.md` entries dated October are historical snapshots, not a current blocker count. Do not report an open-blocker total from them without a fresh reconciliation.
+- Preserve the separate dirty worktree `fix/pb06-analytics-forward-port` at `/root/restore-staging/AI-Projects-Master-Backup/Pinterest-affiliate-marketing-agent`: it is 397 commits ahead and contains pre-existing modified/untracked files. Do not reset, overwrite, commit, or push it wholesale. Work for PR #81 was done in the isolated clean worktree `/root/restore-staging/pinterest-daily-analytics`.
