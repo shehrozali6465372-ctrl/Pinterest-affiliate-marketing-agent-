@@ -1145,3 +1145,12 @@ This section supersedes any earlier statement that the current production deploy
 - The Hub integration test intentionally used mocked upstreams. It did not perform a real Pinterest OAuth refresh, Pin/Board write, or production database operation.
 - CI emitted non-blocking Node.js 20 action-runtime deprecation and Node `punycode` / `url.parse()` deprecation warnings; these are follow-up maintenance items, not test failures.
 - Hub PR #22 remains DRAFT / OPEN / NOT MERGED / NOT DEPLOYED. The caller-contract implementation is now CI-verified on the exact current head, but release still requires independent current-head review and production rollout approvals.
+
+
+### Critical production scheduler incident — 2026-12-09 read-only verification
+- Production schedule #2 is still `active` in `America/New_York`, with `starts_on=2026-11-06`, `ends_on=2026-12-04`; current local date is `2026-12-09`.
+- Read-only aggregate Neon query confirms **11 successful jobs with non-null Pinterest Pin IDs finished after the campaign window ended**. Latest post-window completion: `2026-12-09T02:29:44.298Z` UTC.
+- Latest main-branch scheduled worker run #103 (`48213459757`) called the live Render `/affiliate-scheduler/run-due` endpoint and returned `claimed=true`, `processed=true`, job `95`, status `succeeded`. Read-only row check confirms job 95 has a Pinterest Pin ID and one matching successful publication-ledger row; planned local date was `2026-11-24`.
+- **50 queued jobs remain on the expired active schedule** (previously 51; one was processed by the live worker). The PR #78 expiry guard is not merged/deployed on `main`.
+- This is a confirmed production risk, not merely a code-review concern. No production database write, manual dispatch, pause, cancellation, migration, deployment, or Pinterest write was initiated by this verification.
+- **Owner decision is now required:** explicitly authorize pausing/disabling the production Affiliate Scheduler Worker to prevent further out-of-window publication, or explicitly accept the continued risk until PR #78 is reviewed and separately released. Do not cancel/delete the 50 queued jobs without a separate approved disposition.
