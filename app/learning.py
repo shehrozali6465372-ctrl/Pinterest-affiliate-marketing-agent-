@@ -15,6 +15,7 @@ from cryptography.exceptions import InvalidTag
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
+from app import database
 from app.config import settings
 from app.credential_vault import TokenEncryptionConfigurationError, get_pinterest_credential
 from app.database import DatabaseConfigurationError
@@ -299,7 +300,7 @@ def _fetch_pin_analytics_with_retries(
 @router.post("/run", dependencies=[Depends(_require_api_key)])
 def _select_published_pins(account_id: str) -> list[dict[str, object]]:
     """Select least-recently attempted Pins first; deferred rows do not count as attempts."""
-    with connection() as conn:
+    with database.connection() as conn:
         return conn.execute(
             """
             SELECT p.id AS publication_id, p.product_id, p.content_version_id,
