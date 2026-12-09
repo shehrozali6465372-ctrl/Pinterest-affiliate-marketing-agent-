@@ -20,7 +20,7 @@
 
 - This branch depends on PR #79's migration 018 and telemetry implementation. Neither PR #79 nor this branch is merged/deployed.
 - Migration 019 has not been applied to production Neon. No production Learning Loop was invoked.
-- Existing publications are not backfilled with `pinterest_created_at`; age-window training must exclude rows where it is null until a safe provider read-back is implemented.
+- Migration 019 backfills valid timezone-aware provider timestamps from existing `response_metadata.created_at` values using PostgreSQL `pg_input_is_valid`; malformed/missing values remain NULL without aborting the migration. The new PostgreSQL migration test verifies valid backfill, malformed/missing preservation, and that an existing non-null provider timestamp is not overwritten. Historical rows with no valid metadata timestamp remain excluded from age-window training until a safe read-only provider lookup is performed.
 - Missing daily dates remain missing, not zero. Only `READY` observations may be considered for the first training dataset.
 - Predictive training remains disabled (`model_trained=false`). No model was fitted or promoted.
 - Disposable PostgreSQL integration and full-suite verification must pass in GitHub Actions before this branch is considered complete.
