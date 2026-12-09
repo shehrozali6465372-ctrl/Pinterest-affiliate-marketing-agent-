@@ -16,6 +16,8 @@ Each daily record has an optional `date` documented as UTC `YYYY-MM-DD`, an opti
 
 The request's date range is limited to the provider's 90-day lookback/range rules. Daily ingestion must therefore run regularly; a one-time historical backfill cannot recover observations older than the provider retention window.
 
+**Current-code date-boundary distinction:** on the current `main` baseline, `app/learning.py` uses `date.today()` for request bounds, so the summary request window follows the Render process/host local timezone and is not guaranteed to be UTC. The daily observation date itself must still come from Pinterest's provider `daily_metrics[].date` (UTC). PR #81 contains a feature-branch change to an explicit UTC date helper, but until that change is merged and deployed, documentation and operational reports must describe the existing request bounds as host-local.
+
 **Important distinction:** the optional `pin_metrics` parameter on Pin metadata endpoints supplies rolling 90-day/lifetime summaries (including rolling windows such as one-day, seven-day and 30-day summaries). Those summaries are not a substitute for the dated `daily_metrics` array.
 
 The official organic analytics guide also describes `GET /pins/analytics` as a multi-Pin endpoint supporting up to 100 Pin IDs, but the official generated client currently marks that endpoint as **beta and not available to all apps**. Do not switch the production collector to it until access is explicitly verified for this Pinterest app. The existing single-Pin endpoint remains the supported baseline.
@@ -69,7 +71,7 @@ The exact FK delete/retention policy must be decided before migration. Existing 
 
 `pin_publications` currently records the local publication attempt timestamps and Pin ID, but does not persist the provider Pin's `created_at` field. The official Pin model exposes `created_at` as a read-only timestamp, and the Create Pin operation returns a `Pin` model.
 
-Before building age-based cohorts, add a provider-sourced `pinterest_created_at TIMESTAMPTZ` to the publication record and persist it from the successful Create Pin response. If that response does not include it, obtain it through the read-only `GET /pins/{pin_id}` endpoint. Until this value is present, exclude that Pin from age-window training rather than substituting local row timestamps.
+Before building age-based cohorts, add a provider-sourced `pinterest_created_at TIMESTAMPTZ` to the publication record. Existing successful publish records already retain the provider's string timestamp at `response_metadata.created_at` when the Create Pin response included it. The additive migration must first backfill `pinterest_created_at` from that existing metadata for valid timezone-aware timestamps (using a safe cast so malformed historical values remain NULL and cannot abort the migration). For rows with no valid stored provider timestamp, the publisher should obtain it through the read-only `GET /pins/{pin_id}` endpoint; the feature implementation may also use this as a best-effort fallback for new publications whose Create response omits the field. Until a valid provider timestamp is present, exclude that Pin from age-window training rather than substituting local row timestamps.
 
 ## 6. Provisional prediction target and leakage boundary
 
