@@ -3,6 +3,16 @@
 ALTER TABLE pin_publications
     ADD COLUMN IF NOT EXISTS pinterest_created_at TIMESTAMPTZ;
 
+-- Backfill provider-created timestamps already retained in successful publish
+-- metadata. pg_input_is_valid makes malformed historical values non-fatal;
+-- rows without a valid provider timestamp remain NULL for later read-only lookup.
+UPDATE pin_publications
+SET pinterest_created_at = (response_metadata ->> 'created_at')::timestamptz
+WHERE pinterest_created_at IS NULL
+  AND jsonb_typeof(response_metadata) = 'object'
+  AND response_metadata ? 'created_at'
+  AND pg_input_is_valid(response_metadata ->> 'created_at', 'timestamptz');
+
 ALTER TABLE learning_loop_runs
     ADD COLUMN IF NOT EXISTS daily_observations_saved INTEGER NOT NULL DEFAULT 0
         CHECK (daily_observations_saved >= 0);
