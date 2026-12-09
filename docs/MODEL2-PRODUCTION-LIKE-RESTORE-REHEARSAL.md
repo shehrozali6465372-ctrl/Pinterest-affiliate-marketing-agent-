@@ -173,3 +173,32 @@ Passing this rehearsal does not authorize:
 - real Pin or Board creation.
 
 Each requires its own explicit owner approval and change window. Phase 10 remains **PRE-RELEASE / BLOCKED** until all release gates are independently evidenced and approved.
+
+
+## Approved rehearsal execution checkpoint — 2026-12-09
+
+**Owner approval:** received in ChatGPT on 2026-12-09 for a sanitized production snapshot export and isolated restore rehearsal. Approval does not waive the runbook's isolation, sanitization, archive-integrity, or independent-review controls.
+
+### Verified source and target
+- Source Neon project: `pinterest-affiliate-marketing-agent`, project ID `dry-firefly-39925447`, region `aws-us-west-2`, PostgreSQL 16.
+- Source branch: `main`, branch ID `br-shy-sea-arz8zzkh`, database `pinterest_affiliate`.
+- Source branch logical size: **33,701,888 bytes (~32.1 MiB)**. Neon Import Data Assistant's documented small-database limit is under 10 GB; this source is within that size range. The assistant's actual Neon-to-Neon workflow must be confirmed in Console before use.
+- Read-only aggregate inventory: 2 schedules, 6 product sources, 145 jobs (94 succeeded, 1 failed, 50 queued), 99 products, 99 content versions, 99 publications (all succeeded), 1,550 period analytics snapshots, 1 credential row, 94 workflow-generation reservation rows, zero audience-insight rows, and zero trend-snapshot rows. No row contents or token values were selected.
+- Analytics JSON contains only four numeric keys: `impression`, `outbound_click`, `pin_click`, `save`. Publication response metadata contains provider IDs, board IDs and created_at strings; the sanitization script clears it.
+- New isolated target Neon project created: `pinterest-restore-rehearsal-20261209`, project ID `snowy-salad-89059357`, region `aws-us-west-2`, PostgreSQL 16, branch `main` ID `br-shy-lab-bfkf2qkz`, database `pinterest_affiliate`. No production service is configured to use this project. It is currently empty and has not received source data.
+
+### Source snapshot constraint
+- Attempt to create a fresh manual source snapshot was rejected by Neon with `snapshots limit exceeded`. No snapshot was created or deleted. The existing manual snapshot `production-main-pre-restore-rehearsal-20261103` remains untouched; it is stale and is not being represented as a current snapshot.
+- Do not restore or clone production into a branch of the production Neon project: the runbook requires a separate project/environment.
+- Neon MCP provides same-project snapshot restore/branching but no cross-project snapshot export/import action. The connected environment also does not provide a secure operator-controlled pg_dump/export channel. Do not place the production connection string in a developer shell, CI variable, chat, issue, or log.
+
+### Sanitization implementation prepared
+- Added `scripts/restore_rehearsal_sanitize.sql` on this feature branch at commit `0d4c30de17b17aad8dc7f6310cd688b1f18ea970`.
+- The script refuses to run unless the target-only marker `restore_rehearsal_safety_marker` contains `pinterest-restore-rehearsal-20261209`.
+- It removes all Pinterest credential rows and workflow-generation reservations; removes provider audience/trend payloads; replaces account, board, Pin, product, affiliate URL, job idempotency and generated content values with deterministic synthetic values; clears provider response/error metadata; retains only the four numeric analytics metrics and relational IDs/statuses/timestamps; and runs fail-closed post-sanitization assertions inside one transaction.
+- The sanitizer has not been run. No source data has been copied to the target. Its execution requires a completed import/export by the owner/operator into the isolated target, followed by creation of the target-only marker.
+
+### Current exact blocker / human action
+- **BLOCKED at controlled source export.** The source connection string cannot be exposed to this developer shell or ChatGPT. The owner/operator must use the approved secure backup/export facility to transfer the source database into the already-created isolated target project, without putting credentials in chat or developer shell. Record the export method, consistent source timestamp, archive checksum and encryption verification. If the Neon Console cannot export directly to the target project without a source-project clone or local shell credential exposure, stop and arrange a controlled operator-run pg_dump/pg_restore environment with secrets injected out-of-band.
+- After import: confirm target project/branch/database identity; create the safety marker; run the committed sanitizer; run automated secret/PII scans and manual review; generate encrypted sanitized archive plus SHA-256 checksum; restore it into a fresh disposable target branch/database; then run exact PR #77 migration order and PostgreSQL integration tests; restore the same sanitized archive into a second clean target for recovery timing; obtain independent reviewer sign-off; destroy temporary data and decrypted artifacts.
+- **No rehearsal pass is claimed.** No production snapshot was created, no production export was performed, no source data was copied, no sanitization or migration was run, no production SQL write/restore/credential operation/scheduler operation/Pinterest write/merge/deployment occurred.
