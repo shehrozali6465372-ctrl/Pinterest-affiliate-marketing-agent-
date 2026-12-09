@@ -42,10 +42,10 @@ jobs:
           set -euo pipefail
           response_file="$(mktemp)"
           trap 'rm -f "$response_file"' EXIT
+          # Allow for the Render Free cold start plus the bounded 85-second run.
           status="$(curl --silent --show-error \
             --output "$response_file" \
             --write-out '%{http_code}' \
-            # Allow for the Render Free cold start plus the bounded 85-second run.
             --max-time 180 \
             --request POST "$AGENT_BASE_URL/learning-loop/run" \
             --header "X-API-Key: $APP_API_KEY" \
