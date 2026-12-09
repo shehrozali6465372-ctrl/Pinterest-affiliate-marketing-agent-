@@ -96,3 +96,13 @@ The current PR does not run step 3, does not alter Render settings or GitHub sec
 - A schedule cannot start on a past local calendar date. Its configured posting slots use the schedule's IANA timezone.
 - Pause cancels queued work; a job already claimed and running may finish. The API response explicitly reports this.
 - A missing/disabled product source is marked failed and the schedule is still eligible to complete.
+
+
+## Production incident recheck — 2026-12-09 (read-only)
+
+- Production schedule #2 remains `active`, timezone `America/New_York`, with an inclusive campaign end date of `2026-12-04`. The current local date is `2026-12-09`.
+- Neon aggregate query confirms **11 successful jobs with non-null Pinterest Pin IDs finished after the campaign window ended**. The latest post-window completion was `2026-12-09T02:29:44.298Z` UTC.
+- Job 95, processed by scheduled main worker run #103 (`48213459757`), has status `succeeded`, a non-null Pinterest Pin ID, and one matching successful `pin_publications` ledger row. Its planned local date was `2026-11-24`, so this is a delayed job from within the original window that was actually published after the campaign ended.
+- **50 queued jobs remain on the expired active schedule.** This supersedes the earlier read-only count of 51 queued jobs.
+- No production rows were changed, no worker was dispatched manually, no schedule was paused, and no deployment or migration occurred. Production `main` still lacks the PR #78 guard.
+- Owner decision required immediately: authorize pausing the production Affiliate Scheduler Worker, or explicitly accept continued risk while the code fix remains unmerged/undeployed. Do not automatically cancel or delete the 50 queued jobs; their disposition requires separate review.
