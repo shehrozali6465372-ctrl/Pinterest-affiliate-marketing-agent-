@@ -11,7 +11,7 @@ def test_learning_loop_filters_published_pins_by_account(monkeypatch):
         def execute(self, query, params=None):
             if "INSERT INTO learning_loop_runs" in query:
                 return type("Result", (), {"fetchone": lambda self: {"id": 101}})()
-            if "SELECT id AS publication_id" in query:
+            if "SELECT p.id AS publication_id" in query:
                 assert "status = 'succeeded'" in query
                 assert "account_id = %s" in query
                 assert params == ("pinterest:account-a",)
@@ -37,7 +37,7 @@ def test_learning_loop_parses_documented_pinterest_summary_metrics(monkeypatch):
         def execute(self, query, params=None):
             if "INSERT INTO learning_loop_runs" in query:
                 return type("Result", (), {"fetchone": lambda self: {"id": 102}})()
-            if "SELECT id AS publication_id" in query:
+            if "SELECT p.id AS publication_id" in query:
                 assert "account_id = %s" in query
                 assert params == ("pinterest:account-a",)
                 return type("Result", (), {"fetchall": lambda self: [{
@@ -94,7 +94,7 @@ def test_missing_requested_metric_is_persisted_as_unknown(monkeypatch):
         def execute(self, query, params=None):
             if "INSERT INTO learning_loop_runs" in query:
                 return type("Result", (), {"fetchone": lambda self: {"id": 103}})()
-            if "SELECT id AS publication_id" in query:
+            if "SELECT p.id AS publication_id" in query:
                 return type("Rows", (), {"fetchall": lambda self: [{
                     "publication_id": 7, "product_id": 2, "content_version_id": 3,
                     "pinterest_pin_id": "pin-incomplete",
@@ -141,7 +141,7 @@ def test_learning_loop_parses_top_level_summary_metrics_and_keeps_omitted_metric
         def execute(self, query, params=None):
             if "INSERT INTO learning_loop_runs" in query:
                 return type("Result", (), {"fetchone": lambda self: {"id": 104}})()
-            if "SELECT id AS publication_id" in query:
+            if "SELECT p.id AS publication_id" in query:
                 return type("Rows", (), {"fetchall": lambda self: [{
                     "publication_id": 8, "product_id": 2, "content_version_id": 3,
                     "pinterest_pin_id": "pin-summary-root",
