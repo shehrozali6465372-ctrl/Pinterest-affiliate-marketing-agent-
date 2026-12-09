@@ -2,9 +2,9 @@ name: Affiliate Scheduler Worker
 
 on:
   schedule:
-    # Hourly wake-up; due jobs are evaluated in their configured IANA timezone.
-    # GitHub Actions cron is best-effort and may be delayed.
-    - cron: "7 * * * *"
+    # Every ten minutes to give the single-job worker enough daily capacity
+    # for multiple active accounts. GitHub Actions cron remains best-effort.
+    - cron: "*/10 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -36,7 +36,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Claim and process at most one due job
+      - name: Claim and process one due job
         shell: bash
         run: |
           set -euo pipefail
