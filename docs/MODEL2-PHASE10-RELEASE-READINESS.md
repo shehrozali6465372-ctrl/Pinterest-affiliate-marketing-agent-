@@ -667,3 +667,10 @@ This section supersedes any earlier statement that the current production deploy
 - PR #78 adds migration `020_expired_affiliate_schedule_status.sql` and a worker lifecycle fix: ended active schedules become `expired`, freeing the account's unique active-schedule slot while leaving queued job rows unchanged. New PostgreSQL regression proves the schedule state, queue preservation, and replacement activation.
 - TDD RED commit `22b17f9d7971c5840de08abc0123d5fc27dacc58` failed at the intended regression assertion (188 passed, 1 skipped, 1 failed). GREEN implementation commit `5d0c82d4625367ab8ada8c1d880138a3c934f6e2` passed Python CI (189 passed, 1 skipped; Bandit PASS; pip-audit no known vulnerabilities). Latest docs head `0274685db77d15c7cdc31607fa8812740f5276c3` passed Python CI `48298684034` and Python tests `48298683970`.
 - Fresh Codex review requested on latest PR #78 head; pending. PR #78 and #77 remain open/unmerged. No production migration, queue disposition, credential change, Pinterest write, or merge was performed. Phase 10 remains PRE-RELEASE / NO-GO pending fresh review, authorized release, backup/restore rehearsal, and remaining security/operational gates.
+
+
+### Preserve scheduler pause across stacked release branches — 2026-12-09 17:12 PKT
+
+- PR #77's feature-branch copy of `.github/workflows/affiliate-scheduler-worker.yml` (which previously ran every 10 minutes) was also removed in commit `e321c0273da372822165f9c060b863c8761d20cb`. This prevents merging PR #77 from reintroducing the worker cron while PR #78's expired-schedule guard remains unreleased.
+- The 10-minute cadence throughput improvement is deferred, not active. Do not restore any scheduled trigger until the PR #78 guard is merged/deployed, the remaining authenticated endpoint risk is addressed, and a separate operational release decision is approved.
+- PR #77's latest head is `e321c0273da372822165f9c060b863c8761d20cb`; Model 2 PostgreSQL integration run `48299046064` is pending at this update. PR #77 remains open/unmerged and its base branch must be refreshed against the updated main after PR #78 is reviewed/released.
