@@ -133,3 +133,48 @@ Do not reopen PB-03. Continue with the next genuinely open verification item, pr
 - Neon backup and isolated restore rehearsal remain completed; do not repeat.
 - **PB-05 — DEFERRED / NATURAL-EVENT CONDITION.** Keep valid production OAuth credentials unchanged. Do not force expiry, manually rotate, or trigger refresh solely for testing. When natural refresh occurs in the configured window, verify a successful read-only Pinterest account lookup and updated non-secret credential expiry/`updated_at` metadata in Neon. Never expose token plaintext or secrets. Reopen only this verification item when naturally due.
 - No production credential, database row, deployment, runtime setting, Pin, or board was changed/created by this documentation closeout.
+
+
+## Continuation checkpoint — 2026-12-09 (verified from GitHub, Render and isolated local worktree)
+
+### Exact current engineering state
+- Agent `main` remains at `2fd07669d19e68d73099c9e3f589e2db8ca87078`. Render service `pinterest-affiliate-marketing-agent` (`srv-dbe6psoae00c73c3nhgg`, 3rd Render account workspace) is configured for auto-deploy on commits to `main`; latest listed live deployment `dep-dboumq3m5ojs738e1if0` runs that same `2fd0766` commit on the Free plan. None of the following PR branches are deployed.
+- PR #78 `fix/expired-schedule-claim-guard`: OPEN, ready for review, unmerged; exact head `b696719216bc80c19ba2b70458bdb65842d2bc5c`; Python tests and Python CI passed.
+- PR #79 `fix/learning-loop-failure-telemetry`: OPEN, ready for review, unmerged; exact head `3f9dd70505ad15be79a4949bd0718ff32cee9af1`; Python tests and Python CI passed. Migration 018 is on this branch, not on main/production.
+- PR #80 `docs/analytics-observation-dataset-design`: OPEN, ready for review, unmerged; exact head `e08790b78fa9ec99374b7d4cb661337648afce3e`; Python tests and Python CI passed. Documentation/design only.
+- PR #81 `feat/daily-analytics-observations`: OPEN, stacked on PR #79's branch; commit `5c987f86fbe455f308a65b6c518bac9a3dc1632c`. It adds migration 019 and daily observation ingestion, provider-created timestamp persistence, UTC date boundaries, and parser/persistence tests. GitHub `pytest` check was still IN_PROGRESS at this checkpoint; do not mark it CI-verified until the exact-head check completes.
+
+### Daily analytics implementation verification
+- Isolated local full suite: **190 passed, 20 skipped**, one existing Starlette/httpx deprecation warning. `compileall` and `git diff --check` passed.
+- The local skipped tests include disposable-PostgreSQL integration tests because this worktree had no `TEST_DATABASE_URL`. GitHub Actions PostgreSQL integration remains required for PR #81.
+- Existing `pin_analytics_snapshots` is preserved. Daily rows preserve UTC provider dates and provider `data_status`; missing values remain null, unknown statuses are retained, and duplicate/conflicting/malformed records fail closed.
+- New `pinterest_created_at` is populated from the Pin create response or best-effort read-only Pin detail lookup. Existing publications are not backfilled; no local publication timestamp is substituted.
+- Predictive training remains disabled. No model was trained and no production analytics ingestion was invoked.
+
+### Production and safety boundary
+- No PR was merged; no production migration 018/019 was applied; no Render deploy, production database write, production Learning Loop invocation, credential change, OAuth refresh, Pin creation, Board creation, or Pinterest write was performed in this continuation.
+- PR #77 remains open/unmerged. Its release gates must be reconciled against current operational evidence before any production release claim.
+- The prior `PB03-STATUS.md` entries dated October are historical snapshots, not a current blocker count. Do not report an open-blocker total from them without a fresh reconciliation.
+- Preserve the separate dirty worktree `fix/pb06-analytics-forward-port` at `/root/restore-staging/AI-Projects-Master-Backup/Pinterest-affiliate-marketing-agent`: it is 397 commits ahead and contains pre-existing modified/untracked files. Do not reset, overwrite, commit, or push it wholesale. Work for PR #81 was done in the isolated clean worktree `/root/restore-staging/pinterest-daily-analytics`.
+
+
+## Production database and external integration verification — 2026-12-09
+
+### Neon production database (read-only inspection)
+- Correct project located in Neon account `2rd neon javed`: project `pinterest-affiliate-marketing-agent`, PostgreSQL 16, Free subscription (`free_v3`), history retention **21,600 seconds / 6 hours**. Default branch is `main` and is not marked protected in Neon.
+- `main` branch ID `br-shy-sea-arz8zzkh`; database `pinterest_affiliate`. Current `schema_migrations` ledger has **13 entries**: 001, 002, 003, 004, 005, 006, 007, 008, both distinct 009 migrations, 010, 011, 012. No 013–019 are applied. This confirms the production database has not received PR #77's migrations 013–017, PR #79's 018, or PR #81's 019.
+- Existing `pin_analytics_snapshots`: **1,550 rows**, **97 unique Pins**, **41 distinct period windows**; period coverage 2026-09-27 through 2026-12-08; fetched_at range 2026-10-27 through 2026-12-08. Its schema stores period-level JSONB metrics, not dated daily observations.
+- Production has no `learning_loop_runs`, `learning_loop_pin_results`, or `pin_analytics_daily_observations` tables, and no `pin_publications.pinterest_created_at` column. No daily dataset has been collected in production.
+- Exactly one manual snapshot is listed: `production-main-pre-restore-rehearsal-20261103`, created 2026-11-03. The main branch's automatic snapshot schedule query returned an empty schedule. No snapshot was created or deleted in this inspection.
+- Neon official Free-plan documentation describes a 6-hour instant-restore window; the account metadata independently reports 21,600 seconds. See [Neon Free plan update](https://neon.com/blog/neon-free-plan-1-gb-per-project) and [Neon FAQs](https://neon.com/faqs). The one manual snapshot is over a month old and is not a substitute for a current scheduled backup.
+- The restore runbook `docs/MODEL2-PRODUCTION-LIKE-RESTORE-REHEARSAL.md` explicitly says **NOT EXECUTED**. Existing archived restore-related branches/snapshot records are not accepted as a completed owner-approved sanitized snapshot, migration, and recovery rehearsal.
+
+### Modern Living Hub caller contract
+- Hub PR #22 is still DRAFT/OPEN/UNMERGED at `e624fcc3d9a4c242b2174579c07f19986174c178`. Credential-security CI and Vercel Preview Comments pass. Current code preserves a pending Board idempotency key unless the Agent explicitly returns `operation_rejected: true`; it surfaces `replayed` and uncertain outcomes.
+- Review threads include an unresolved but outdated P2 comment on the pending-key behavior; current code contains the guard, but the thread/review receipt is not a fresh exact-head independent review. The caller-contract gate is implemented in the draft PR, not closed for production until reviewed, marked ready, merged and deployed.
+
+### Remaining operational gates
+- GitHub branch-protection API inspection still returns 403 to the connected integration; do not claim current protection settings are verified from this continuation. PR #77's 2026-11-11 audit recorded the Agent `main` branch as unprotected; owner/admin verification is still required.
+- Render's Agent service remains on the Free plan and tracks `main`; latest verified live commit is `2fd07669`. No feature PR is deployed. Availability/health-check and paid-compute decision remain owner gates.
+- **Production remains NO-GO.** Required owner actions include an approved sanitized production-like restore rehearsal, a backup/restore plan exceeding the current 6-hour history window as appropriate, RPO/RTO and escalation ownership, credential inventory/rotation evidence, security/access review, Hub PR #22 review/merge/deploy, branch protection verification, and separate approvals for migrations, Render deployment and scheduler changes.
+- All Neon queries above were SELECT/catalog reads. No production SQL write, migration, snapshot change, branch restore, credential read/rotation, OAuth refresh, scheduler operation, Pinterest API write, PR merge or deployment occurred.

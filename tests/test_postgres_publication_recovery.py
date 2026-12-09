@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import os
 import uuid
+from datetime import datetime, timezone
+
+import psycopg
 
 import pytest
 
@@ -777,3 +780,47 @@ def test_learning_loop_writes_durable_run_and_pin_telemetry_on_disposable_postgr
     assert pin_result["snapshot_saved"] is True
     assert pin_result["safe_error_code"] is None
     assert snapshot_count == 1
+
+
+def test_daily_observations_are_versioned_by_run_and_keep_provider_pin_time(isolated_postgres):
+    product = isolated_postgres["product"]
+    content = isolated_postgres["content"]
+    created_at = datetime(2026, 12, 8, 14, 30, tzinfo=timezone.utc)
+    reserved = database.begin_publish_attempt(
+        product_id=product["id"], content_version_id=content["id"],
+        board_id=f"daily-board-{uuid.uuid4().hex}", account_id="daily-test-account",
+    )
+    saved = database.finish_publish_attempt(
+        reserved["id"], status="succeeded", pinterest_pin_id=f"daily-pin-{uuid.uuid4().hex}",
+        pinterest_created_at=created_at, response_metadata={"created_at": created_at.isoformat()},
+    )
+    assert saved["pinterest_created_at"] == created_at
+
+    with database.connection() as conn:
+        run = conn.execute(
+            "INSERT INTO learning_loop_runs (account_id, period_start, period_end) "
+            "VALUES (%s, %s, %s) RETURNING id",
+            ("daily-test-account", "2026-12-01", "2026-12-09"),
+        ).fetchone()
+        run_id = run["id"]
+        observation = (
+            run_id, reserved["id"], saved["pinterest_pin_id"], "2026-12-08",
+            "READY", '{"impression": 12, "outbound_click": 1}',
+        )
+        insert_sql = (
+            "INSERT INTO pin_analytics_daily_observations "
+            "(run_id, publication_id, pinterest_pin_id, observation_date, data_status, metrics) "
+            "VALUES (%s, %s, %s, %s, %s, %s::jsonb)"
+        )
+        conn.execute(insert_sql, observation)
+        row = conn.execute(
+            "SELECT data_status, metrics FROM pin_analytics_daily_observations "
+            "WHERE run_id = %s AND publication_id = %s",
+            (run_id, reserved["id"]),
+        ).fetchone()
+        assert row["data_status"] == "READY"
+        assert row["metrics"]["outbound_click"] == 1
+
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        with database.connection() as conn:
+            conn.execute(insert_sql, observation)
