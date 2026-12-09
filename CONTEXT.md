@@ -1110,3 +1110,18 @@ This section supersedes any earlier statement that the current production deploy
 - **BLOCKED at controlled source export.** The source connection string cannot be exposed to this developer shell or ChatGPT. The owner/operator must use the approved secure backup/export facility to transfer the source database into the already-created isolated target project, without putting credentials in chat or developer shell. Record the export method, consistent source timestamp, archive checksum and encryption verification. If the Neon Console cannot export directly to the target project without a source-project clone or local shell credential exposure, stop and arrange a controlled operator-run pg_dump/pg_restore environment with secrets injected out-of-band.
 - After import: confirm target project/branch/database identity; create the safety marker; run the committed sanitizer; run automated secret/PII scans and manual review; generate encrypted sanitized archive plus SHA-256 checksum; restore it into a fresh disposable target branch/database; then run exact PR #77 migration order and PostgreSQL integration tests; restore the same sanitized archive into a second clean target for recovery timing; obtain independent reviewer sign-off; destroy temporary data and decrypted artifacts.
 - **No rehearsal pass is claimed.** No production snapshot was created, no production export was performed, no source data was copied, no sanitization or migration was run, no production SQL write/restore/credential operation/scheduler operation/Pinterest write/merge/deployment occurred.
+
+
+### Sanitizer script and exact-head CI follow-up
+- Sanitizer script: `scripts/restore_rehearsal_sanitize.sql` (commit `0d4c30de17b17aad8dc7f6310cd688b1f18ea970`). It requires the target-only safety marker and executes all redaction plus assertions in one transaction.
+- The marker must be created only after the source has been imported into the isolated target and its identity has been verified:
+  ```sql
+  CREATE TABLE public.restore_rehearsal_safety_marker (
+      marker_key TEXT PRIMARY KEY,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  INSERT INTO public.restore_rehearsal_safety_marker (marker_key)
+  VALUES ('pinterest-restore-rehearsal-20261209');
+  ```
+- Exact PR #77 head after the runbook/sanitizer additions: `8c6121290a7bd099699e5920f280391661549609`. GitHub Actions Model 2 PostgreSQL integration run [48247962201](https://github.com/shehrozali6465372-ctrl/Pinterest-affiliate-marketing-agent-/actions/runs/48247962201) **PASS**: disposable PostgreSQL service healthy, dependency audit and integration tests completed, full 18-file migration ledger verified, fixture cleanup passed, container stopped.
+- This CI run validates the existing Model 2 migration/test suite, not the real sanitized production dataset or execution of the new sanitizer SQL. The sanitizer remains unexecuted until the owner/operator completes the secure export into target project `snowy-salad-89059357`.
