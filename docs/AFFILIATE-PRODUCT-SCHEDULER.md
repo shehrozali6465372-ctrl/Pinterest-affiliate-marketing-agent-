@@ -1,36 +1,44 @@
 # Affiliate Product URL Manager and 30-Day Scheduler
 
-## Current operational status — 2026-12-09 (authoritative)
+## Current operational status — 2026-12-09 17:08 PKT (authoritative)
 
-This section supersedes the historical verification boundary and milestone snapshot below.
+This section supersedes historical verification notes and earlier incident counts below.
 
-### P0 expired-schedule claim guard
+### P0 expired-schedule guard and P2 lifecycle correction
 
-- Production `main` remains at `2fd07669d19e68d73099c9e3f589e2db8ca87078`; the P0 fix is isolated on `fix/expired-schedule-claim-guard` at `69b087672773bd56ebc2a4dff532649bc422ca73`.
-- PR #78 is OPEN and READY FOR REVIEW (not merged): https://github.com/shehrozali6465372-ctrl/Pinterest-affiliate-marketing-agent-/pull/78.
-- Worker candidates now require the current date in the schedule's IANA timezone and each job's `local_run_date` to be within the inclusive schedule window. The worker re-checks the window before calling the publication workflow and releases a boundary-expired claim without consuming an attempt or contacting Pinterest.
-- Candidate selection locks both the job and schedule rows with `FOR UPDATE ... SKIP LOCKED`, coordinating with concurrent schedule pause/status changes.
+- PR #78 is OPEN and NOT MERGED: https://github.com/shehrozali6465372-ctrl/Pinterest-affiliate-marketing-agent-/pull/78.
+- Latest branch head: `5d0c82d4625367ab8ada8c1d880138a3c934f6e2`.
+- The worker refuses claims outside the inclusive campaign window in the schedule's IANA timezone and re-checks immediately before publication.
+- Migration `020_expired_affiliate_schedule_status.sql` adds the explicit `expired` schedule state.
+- At worker start, active schedules whose local date is later than `ends_on` become `expired`. Their queued job rows remain untouched. This releases the unique active-account schedule slot without silently cancelling or deleting queued work.
+- Candidate selection locks both job and schedule rows. The in-flight publication behavior remains bounded: a job already claimed before expiry may finish; no later queued job can be claimed from an expired schedule.
+- A new PostgreSQL regression test proves the schedule becomes `expired`, the queued job remains `queued` with no attempt/lock mutation, and a replacement active schedule can be created for the same account.
 
-### Verification evidence
+### Latest CI evidence
 
-- GitHub Actions Python tests run #677 (`48188554800`): 169 passed, 20 skipped.
-- GitHub Actions Python CI run #797 (`48188554837`): 188 passed, 1 skipped; disposable PostgreSQL expiry and schedule-lock concurrency integration tests ran and passed.
-- Bandit static security scan: passed.
-- `pip-audit`: No known vulnerabilities found.
-- Local `compileall`, `git diff --check`, and focused scheduler tests: passed (9 tests).
-- The one remaining skipped test in Python CI is unrelated to this scheduler regression.
+- Red test commit `22b17f9d7971c5840de08abc0123d5fc27dacc58`: Python CI failed exactly because the expired schedule remained `active` (188 passed, 1 skipped, 1 regression failure). This reproduced Codex's P2 finding.
+- Green head `5d0c82d4625367ab8ada8c1d880138a3c934f6e2`: Python CI run `48298319982` PASSED; full PostgreSQL-backed suite: 189 passed, 1 skipped. Bandit passed; pip-audit reported no known vulnerabilities.
+- Python tests run `48298320136` PASSED.
+- One Starlette/httpx deprecation warning and GitHub Actions Node 20 runtime deprecation warning remain non-blocking.
+- Fresh Codex review has been requested against the latest head; its receipt is still pending. Do not treat the older review of `b696719` as review of the current code.
 
-### Production boundary — unchanged
+### Production incident and operational boundary
 
-- Production schedule #2 remains `active` with `ends_on=2026-12-04` in `America/New_York`.
-- Last read-only Neon count: 93 succeeded, 1 failed, 51 queued; all 51 queued jobs were overdue. Oldest queued `run_at` was `2026-11-25T02:00:00Z`; newest was `2026-12-05T02:00:00Z`.
-- The P0 fix has NOT been merged or deployed. No production job was claimed, cancelled, expired, held, or otherwise changed by this work.
-- No production database write, scheduler dispatch, Pinterest API write, deployment, migration, or PR merge was performed. The 51 queued jobs must remain untouched until the owner approves their operational disposition after the safe policy is released.
-- Render's Agent service remains on Free plan with auto-deploy from `main`; its latest inspected live deployment is still commit `2fd07669d19e68d73099c9e3f589e2db8ca87078`.
+- Production schedule #2 remains `active`, timezone `America/New_York`, `ends_on=2026-12-04`; last read-only verification found 11 successful Pins with non-null Pinterest Pin IDs completed after the campaign window and 50 queued jobs still present.
+- The production GitHub Actions worker workflow was removed from `main` in commit `af4a3c7e21bfd434a91d62c3fc404a13b8a76a30`. GitHub API reports workflow ID `406901949` state `deleted`; the latest historical scheduled run is run #103 (`48213459757`). No newer scheduled run was present in the inspected Actions history.
+- Important: Render auto-deploy is enabled on `main`. The workflow-removal commit triggered Render deployment `dep-dcck5l49v7es73arfad0`, now `live`. This deployment contains no application-code guard; it only deploys the main-branch code plus the removed GitHub workflow file.
+- The Render service remains active and the protected `/affiliate-scheduler/run-due` endpoint is not disabled by deleting the GitHub workflow. Other authenticated callers could still invoke it. The expired schedule in production remains active because migration 020 and PR #78 code have not been merged/deployed.
+- The 50 queued production jobs remain untouched. No production DB migration, row mutation, job cancellation, Pinterest write, credential change, or PR merge was performed.
+- Production remains NO-GO. Keep PR #78 unmerged until fresh review and all required checks complete. Merge/deploy and any production queued-job disposition require separate explicit authorization.
 
-### Next release gate
+### Next release gates
 
-Keep PR #78 unmerged until review is complete. Merge, deploy, and any production disposition of the 51 overdue jobs require separate explicit owner approval. After the approved deployment, verify the live service commit and confirm the expired schedule is not claimable before considering any owner-approved disposition for the queued records.
+1. Obtain fresh Codex review of the exact latest head and resolve any findings.
+2. Verify the full required CI matrix and migration ordering against the release branch.
+3. Obtain explicit owner authorization before merging/deploying the guard.
+4. After authorized deployment, verify the live Render commit and that the expired production schedule is marked `expired` while all 50 queued rows remain unchanged.
+5. Decide queued-job disposition separately; do not cancel/delete/expire those jobs implicitly.
+6. Recheck whether any other authenticated caller can invoke the worker endpoint; GitHub cron removal alone is not a complete endpoint kill switch.
 
 
 ## Target behaviour
@@ -98,11 +106,6 @@ The current PR does not run step 3, does not alter Render settings or GitHub sec
 - A missing/disabled product source is marked failed and the schedule is still eligible to complete.
 
 
-## Production incident recheck — 2026-12-09 (read-only)
+## Production incident recheck — 2026-12-09 (historical evidence)
 
-- Production schedule #2 remains `active`, timezone `America/New_York`, with an inclusive campaign end date of `2026-12-04`. The current local date is `2026-12-09`.
-- Neon aggregate query confirms **11 successful jobs with non-null Pinterest Pin IDs finished after the campaign window ended**. The latest post-window completion was `2026-12-09T02:29:44.298Z` UTC.
-- Job 95, processed by scheduled main worker run #103 (`48213459757`), has status `succeeded`, a non-null Pinterest Pin ID, and one matching successful `pin_publications` ledger row. Its planned local date was `2026-11-24`, so this is a delayed job from within the original window that was actually published after the campaign ended.
-- **50 queued jobs remain on the expired active schedule.** This supersedes the earlier read-only count of 51 queued jobs.
-- No production rows were changed, no worker was dispatched manually, no schedule was paused, and no deployment or migration occurred. Production `main` still lacks the PR #78 guard.
-- Owner decision required immediately: authorize pausing the production Affiliate Scheduler Worker, or explicitly accept continued risk while the code fix remains unmerged/undeployed. Do not automatically cancel or delete the 50 queued jobs; their disposition requires separate review.
+The read-only incident evidence above is superseded by the authoritative operational status section at the top of this document. Earlier counts of 51 queued jobs and earlier statements that no worker pause or deployment occurred are historical snapshots, not current state.
