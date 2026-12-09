@@ -250,6 +250,17 @@ def run_one_due_job() -> dict[str, object]:
                 WHERE status = 'processing' AND locked_at < now() - interval '15 minutes'
                 """
             )
+            # Expire the campaign record without changing queued job rows. This
+            # releases the account's unique active-schedule slot while preserving
+            # every pending job for an explicit, separately authorized disposition.
+            conn.execute(
+                """
+                UPDATE affiliate_publishing_schedules s
+                SET status = 'expired', updated_at = now()
+                WHERE s.status = 'active'
+                  AND (now() AT TIME ZONE s.timezone)::date > s.ends_on
+                """
+            )
             conn.execute(
                 """
                 UPDATE affiliate_publishing_schedules s
