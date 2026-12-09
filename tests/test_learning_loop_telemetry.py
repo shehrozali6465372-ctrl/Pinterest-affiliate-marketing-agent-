@@ -42,7 +42,7 @@ class FakeDatabase:
         self.statements.append((query, params))
         if "INSERT INTO learning_loop_runs" in query:
             return Result({"id": 901})
-        if "SELECT id AS publication_id" in query:
+        if "SELECT p.id AS publication_id" in query:
             return Result(rows=self.pins)
         if "INSERT INTO pin_analytics_snapshots" in query:
             if self.fail_snapshot:
