@@ -10,7 +10,7 @@ This section supersedes historical verification notes and earlier incident count
 - Latest branch head: `5d0c82d4625367ab8ada8c1d880138a3c934f6e2`.
 - The worker refuses claims outside the inclusive campaign window in the schedule's IANA timezone and re-checks immediately before publication.
 - Migration `020_expired_affiliate_schedule_status.sql` adds the explicit `expired` schedule state.
-- At worker start, active schedules whose local date is later than `ends_on` become `expired`. Their queued job rows remain untouched. This releases the unique active-account schedule slot without silently cancelling or deleting queued work.
+- At worker start, active schedules whose local date is later than `ends_on` become `expired` only after `schema_migrations` records `020_expired_affiliate_schedule_status.sql`. Before that migration is applied, the transition is skipped (so the old CHECK constraint cannot reject the new value); the claim predicates still block jobs outside the inclusive campaign window. Their queued job rows remain untouched. After migration, the next authorized worker invocation releases the unique active-account schedule slot without silently cancelling or deleting queued work.
 - Candidate selection locks both job and schedule rows. The in-flight publication behavior remains bounded: a job already claimed before expiry may finish; no later queued job can be claimed from an expired schedule.
 - A new PostgreSQL regression test proves the schedule becomes `expired`, the queued job remains `queued` with no attempt/lock mutation, and a replacement active schedule can be created for the same account.
 
@@ -30,6 +30,13 @@ This section supersedes historical verification notes and earlier incident count
 - The Render service remains active and the protected `/affiliate-scheduler/run-due` endpoint is not disabled by deleting the GitHub workflow. Other authenticated callers could still invoke it. The expired schedule in production remains active because migration 020 and PR #78 code have not been merged/deployed.
 - The 50 queued production jobs remain untouched. No production DB migration, row mutation, job cancellation, Pinterest write, credential change, or PR merge was performed.
 - Production remains NO-GO. Keep PR #78 unmerged until fresh review and all required checks complete. Merge/deploy and any production queued-job disposition require separate explicit authorization.
+
+### Migration compatibility and deployment ordering
+
+- The Render Agent service auto-deploys commits to `main`; merging application code can deploy before an operator applies the additive migration.
+- The worker therefore checks the `schema_migrations` ledger before writing status `expired`. If migration 020 is absent, no incompatible status update is attempted; the timezone-aware candidate predicates still prevent any expired job from being claimed or published.
+- Migration 020 must still be applied explicitly under a separate owner-approved production migration action. Once recorded, the next authorized worker invocation performs the `active` → `expired` transition. Application startup does not auto-run migrations.
+- The GitHub cron workflow remains removed. Do not manually dispatch the worker as a test; the authenticated endpoint may still be called by other authorized clients.
 
 ### Next release gates
 
