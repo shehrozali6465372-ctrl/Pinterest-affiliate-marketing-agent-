@@ -1134,3 +1134,14 @@ This section supersedes any earlier statement that the current production deploy
 - Neon production backup recheck: project `dry-firefly-39925447`, branch `br-shy-sea-arz8zzkh`, Free plan, six-hour history retention (`21600` seconds), current branch state `ready`, logical size 33,701,888 bytes. Automatic snapshot schedule returned empty. Only listed snapshot is manual `production-main-pre-restore-rehearsal-20261103` from 2026-11-03. No new snapshot or database write occurred. This does not establish a current automated/off-project backup.
 - Agent PR #77 and Hub PR #22 remain unmerged; no production deploy, migration, scheduler change, credential rotation, OAuth refresh, or Pinterest write occurred. Production remains NO-GO.
 - Main hard blocker unchanged: owner/operator must complete the approved encrypted production export into isolated Neon target `snowy-salad-89059357` using an approved secure operator environment. Never place production connection strings or raw database data in chat, developer shell, CI variables, logs, or PR documents. After import, supply only target branch ID, database name, encrypted archive SHA-256, and integrity confirmation.
+
+
+### Hub CI verification completion — 2026-12-09
+
+- Modern Living Hub PR #22 exact head `001e41e4760562b4a27bd99f215b9c53c2290697` now has observed successful checks:
+  - Model 2 Hub contract workflow run [48292985739](https://github.com/shehrozali6465372-ctrl/modern-living-hub/actions/runs/48292985739): **SUCCESS**. `npm ci`, complete `npm test` (Agent handoff, analytics UI, Model 2 Hub contract including the new homepage disclosure assertion), and `npm audit --audit-level=moderate` all passed; audit found 0 vulnerabilities.
+  - Pinterest Credential Security run [48292985703](https://github.com/shehrozali6465372-ctrl/modern-living-hub/actions/runs/48292985703): **SUCCESS**. Syntax checks, mocked Agent handoff, token-custody assertions and dependency audit passed.
+  - Vercel check: **SUCCESS**.
+- The Hub integration test intentionally used mocked upstreams. It did not perform a real Pinterest OAuth refresh, Pin/Board write, or production database operation.
+- CI emitted non-blocking Node.js 20 action-runtime deprecation and Node `punycode` / `url.parse()` deprecation warnings; these are follow-up maintenance items, not test failures.
+- Hub PR #22 remains DRAFT / OPEN / NOT MERGED / NOT DEPLOYED. The caller-contract implementation is now CI-verified on the exact current head, but release still requires independent current-head review and production rollout approvals.
