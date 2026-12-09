@@ -176,3 +176,12 @@ def test_learning_loop_parses_top_level_summary_metrics_and_keeps_omitted_metric
     snapshot_writes = [(query, params) for query, params in writes if "INSERT INTO pin_analytics_snapshots" in query]
     assert len(snapshot_writes) == 1
     assert '"outbound_click": null' in snapshot_writes[0][1][4]
+
+
+def test_learning_loop_route_is_attached_to_run_handler():
+    routes = [
+        route for route in learning.router.routes
+        if getattr(route, "path", None) == "/learning-loop/run"
+    ]
+    assert len(routes) == 1
+    assert routes[0].endpoint is learning.run_learning_loop
