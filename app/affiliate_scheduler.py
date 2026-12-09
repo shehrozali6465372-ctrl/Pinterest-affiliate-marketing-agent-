@@ -250,17 +250,26 @@ def run_one_due_job() -> dict[str, object]:
                 WHERE status = 'processing' AND locked_at < now() - interval '15 minutes'
                 """
             )
-            # Expire the campaign record without changing queued job rows. This
-            # releases the account's unique active-schedule slot while preserving
-            # every pending job for an explicit, separately authorized disposition.
-            conn.execute(
-                """
-                UPDATE affiliate_publishing_schedules s
-                SET status = 'expired', updated_at = now()
-                WHERE s.status = 'active'
-                  AND (now() AT TIME ZONE s.timezone)::date > s.ends_on
-                """
-            )
+            # Do not write the new status until its additive constraint migration
+            # is recorded. During an expand-first release, old application/schema
+            # combinations must remain safe: the claim predicates below still block
+            # expired campaigns even while this lifecycle transition is deferred.
+            expiry_state_ready = conn.execute(
+                "SELECT 1 FROM schema_migrations WHERE version = %s",
+                ("020_expired_affiliate_schedule_status.sql",),
+            ).fetchone()
+            if expiry_state_ready:
+                # Expire the campaign record without changing queued job rows. This
+                # releases the account's unique active-schedule slot while preserving
+                # every pending job for an explicit, separately authorized disposition.
+                conn.execute(
+                    """
+                    UPDATE affiliate_publishing_schedules s
+                    SET status = 'expired', updated_at = now()
+                    WHERE s.status = 'active'
+                      AND (now() AT TIME ZONE s.timezone)::date > s.ends_on
+                    """
+                )
             conn.execute(
                 """
                 UPDATE affiliate_publishing_schedules s
