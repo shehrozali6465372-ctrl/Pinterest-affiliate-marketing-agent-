@@ -605,3 +605,35 @@ This section supersedes any earlier statement that the current production deploy
 - Fixed and pushed as Hub commit `e624fcc3d9a4c242b2174579c07f19986174c178`: browser now clears the pending key only when the Agent explicitly returns `operation_rejected: true`; Hub marks provider/Agent-confirmed definitive rejections as such, while Hub-level `401`, uncertain `409`, and ambiguous 5xx retain the same key. Added regression coverage for a Hub-level 401 (Agent not called) and an Agent-confirmed provider 400.
 - Full local Hub `npm test` and `npm audit --audit-level=moderate` passed after this fix; audit reported 0 vulnerabilities. The Hub Model 2 static contract test passed. The test handoff uses mocked provider/Agent calls; it does not create real Pins or Boards.
 - Hub PR #22 remains DRAFT/OPEN. On exact head `e624fcc`, Vercel Preview and Vercel Preview Comments passed; credential-security CI and fresh Codex code review were still running at the time of this record. Do not merge or deploy until both finish and any new findings are resolved.
+
+
+### Current cross-repository and backup verification — 2026-12-09
+
+#### Agent scheduler throughput
+
+- Codex P2 finding on single-job-per-invocation throughput was addressed on Agent PR #77 by commit `576dd60b6856c687facef35e821bca2df67146e2`: the feature-branch Affiliate Scheduler Worker cron now runs every 10 minutes instead of hourly. This increases theoretical dispatch opportunities from 24 to 144 per day while preserving one job per invocation, the existing concurrency group, and the five-minute job timeout.
+- The Codex review thread is resolved. This is a theoretical capacity improvement, not an SLA: GitHub scheduled workflows remain best-effort and request/cold-start duration may reduce realized throughput.
+- Exact commit checks: Python CI SUCCESS (run 48292096055), Python tests SUCCESS (run 48292096211), Model 2 PostgreSQL integration SUCCESS (PR run 48292096183 and push run 48292086835). The worker workflow itself was not manually dispatched because it targets the live Render scheduler endpoint and could publish a real Pin.
+- Agent PR #77 remains OPEN / NOT MERGED. The cadence change is only on the feature branch; production's existing hourly workflow is unchanged.
+
+#### Modern Living Hub caller contract
+
+- Hub PR #22 (`modern-living-hub`, branch `fix/model2-board-idempotency-contract`) advanced to `1036f768b11b75c8a171dcfa124b6de8285689b4`.
+- A new homepage disconnect warning target was added to `index.html`, and `server/test-pinterest-model2-contract.mjs` now asserts that the warning element exists outside the hidden connected-status container. This fixes the Codex P2 finding that homepage users were not told Pinterest-side authorization was not revoked.
+- The corresponding review thread is resolved. A fresh `@codex review` was requested after the current Agent and Hub changes; review receipts/findings must be checked against exact current heads before considering independent review complete.
+- The newest Hub commit has not yet produced a workflow run in the connected GitHub run results. The static regression assertion is committed but must not be reported as CI-verified. Remote Desktop Commander was offline during this check, so local `npm test` was not rerun. Hub PR #22 remains DRAFT / OPEN / NOT MERGED / NOT DEPLOYED.
+
+#### Neon production backup and restore facts
+
+- Read-only Neon metadata recheck used account link `2rd neon javed`, production project `dry-firefly-39925447`, primary/default branch `br-shy-sea-arz8zzkh`.
+- Project plan remains Free; `history_retention_seconds=21600` (6 hours). The production branch is currently `ready`, logical size 33,701,888 bytes.
+- `get_snapshot_schedule` returned an empty schedule for the production branch. `list_snapshots` returned only one manual snapshot: `production-main-pre-restore-rehearsal-20261103`, created 2026-11-03. This is not evidence of a current automated snapshot schedule or a verified off-project backup.
+- No snapshot was created/deleted, no branch restored, and no production SQL write occurred. The isolated target project remains empty until the owner/operator performs the approved encrypted export/restore through a secure operator environment.
+- Backup/PITR, restore access, RPO/RTO and escalation remain release blockers. The six-hour history window is not a substitute for an independently restorable encrypted backup.
+
+#### Current release boundary
+
+- Agent PR #77 head: `576dd60b6856c687facef35e821bca2df67146e2`; OPEN, NOT MERGED.
+- Hub PR #22 head: `1036f768b11b75c8a171dcfa124b6de8285689b4`; DRAFT, OPEN, NOT MERGED.
+- No production scheduler change, production database migration/restore, deployment, credential rotation, OAuth refresh, real Pinterest Pin/Board write, or PR merge was performed.
+- Phase 10 remains PRE-RELEASE / BLOCKED pending sanitized cross-project restore rehearsal, durable backup/PITR plan and owner RPO/RTO, credentials and security operations review, current-head independent reviews, Hub CI confirmation, and separate approvals for production migration/deployment/scheduler changes.
