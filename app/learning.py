@@ -297,7 +297,6 @@ def _fetch_pin_analytics_with_retries(
     }
 
 
-@router.post("/run", dependencies=[Depends(_require_api_key)])
 def _select_published_pins(account_id: str) -> list[dict[str, object]]:
     """Select least-recently attempted Pins first; deferred rows do not count as attempts."""
     with database.connection() as conn:
@@ -322,6 +321,7 @@ def _select_published_pins(account_id: str) -> list[dict[str, object]]:
         ).fetchall()
 
 
+@router.post("/run", dependencies=[Depends(_require_api_key)])
 def run_learning_loop(payload: LearningRequest) -> dict[str, object]:
     """Fetch real analytics, persist immutable run/Pin outcomes, and never fabricate ML."""
     from app.database import connection
