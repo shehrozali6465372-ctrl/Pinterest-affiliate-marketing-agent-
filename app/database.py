@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Iterator
 
@@ -526,6 +527,7 @@ def finish_publish_attempt(
     http_status: int | None = None,
     error_code: str | None = None,
     response_metadata: dict | None = None,
+    pinterest_created_at: datetime | None = None,
 ) -> dict:
     """Persist outcome metadata from the real Pinterest API, never an access token."""
     if status not in {"succeeded", "failed", "unknown"}:
@@ -537,13 +539,14 @@ def finish_publish_attempt(
             """
             UPDATE pin_publications
             SET status = %s, pinterest_pin_id = %s, http_status = %s,
-                error_code = %s, response_metadata = %s::jsonb, updated_at = now()
+                error_code = %s, response_metadata = %s::jsonb,
+                pinterest_created_at = COALESCE(%s, pinterest_created_at), updated_at = now()
             WHERE id = %s
             RETURNING *
             """,
             (
                 status, pinterest_pin_id, http_status, error_code,
-                json.dumps(response_metadata or {}), publication_id,
+                json.dumps(response_metadata or {}), pinterest_created_at, publication_id,
             ),
         ).fetchone()
         if row is None:
@@ -558,7 +561,7 @@ def get_publication(publication_id: int) -> dict | None:
         row = conn.execute(
             """SELECT id, product_id, content_version_id, board_id, account_id,
                       status, attempt_count, pinterest_pin_id, http_status,
-                      error_code, response_metadata, created_at, updated_at
+                      error_code, response_metadata, pinterest_created_at, created_at, updated_at
                FROM pin_publications WHERE id = %s""",
             (publication_id,),
         ).fetchone()

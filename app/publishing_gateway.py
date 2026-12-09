@@ -5,11 +5,45 @@ publication reservation, the sole Pinterest POST /pins call, and outcome recordi
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import httpx
 from fastapi import HTTPException
 
 from app.config import settings
 from app.pin_limits import validate_pin_text_fields
+
+
+def _parse_pinterest_created_at(value: object) -> datetime | None:
+    """Accept only timezone-aware provider timestamps; never substitute local time."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def _fetch_pinterest_created_at(pin_id: str, access_token: str) -> datetime | None:
+    """Best-effort read-only Pin detail fallback when create omits its timestamp."""
+    base = settings.pinterest_api_base_url.rstrip("/")
+    try:
+        with httpx.Client(timeout=httpx.Timeout(5.0, connect=3.0)) as client:
+            response = client.get(
+                f"{base}/pins/{pin_id}",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+        if not response.is_success:
+            return None
+        body = response.json()
+        if not isinstance(body, dict):
+            return None
+        return _parse_pinterest_created_at(body.get("created_at"))
+    except (httpx.RequestError, ValueError):
+        return None
 
 
 def publish_pin(
@@ -110,14 +144,20 @@ def publish_pin(
             pass
         raise HTTPException(status_code=502, detail="Pinterest returned no Pin ID; outcome is uncertain. Verify the board before retrying.")
 
+    pinterest_created_at = _parse_pinterest_created_at(result.get("created_at"))
+    if pinterest_created_at is None:
+        pinterest_created_at = _fetch_pinterest_created_at(pin_id, access_token)
+    provider_created_at = pinterest_created_at.isoformat() if pinterest_created_at else None
+
     try:
         saved = finish_publish_attempt(
             attempt["id"], status="succeeded", pinterest_pin_id=pin_id,
             http_status=response.status_code,
             response_metadata={
                 "id": pin_id, "board_id": board_id,
-                "created_at": result.get("created_at") if isinstance(result.get("created_at"), str) else None,
+                "created_at": provider_created_at,
             },
+            pinterest_created_at=pinterest_created_at,
         )
     except Exception:
         # Pinterest may have created the Pin. Keep the reservation pending so

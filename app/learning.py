@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import hmac
 import json
 import math
@@ -70,6 +70,82 @@ def _extract_metrics(raw: dict[str, object]) -> dict[str, float | None]:
     return metrics
 
 
+def _extract_daily_observations(raw: dict[str, object]) -> list[dict[str, object]]:
+    """Parse provider-dated daily metrics without inventing dates, zeroes, or statuses."""
+    if "daily_metrics" in raw:
+        sources = [raw]
+    else:
+        sources = [
+            value for value in raw.values()
+            if isinstance(value, dict) and "daily_metrics" in value
+        ]
+    if not sources:
+        return []
+
+    merged: dict[date, dict[str, object]] = {}
+    for source in sources:
+        daily_metrics = source.get("daily_metrics")
+        if daily_metrics is None:
+            continue
+        if not isinstance(daily_metrics, list) or len(daily_metrics) > 100:
+            raise ValueError("Pinterest daily_metrics has an unexpected shape")
+        seen_in_source: set[date] = set()
+        for record in daily_metrics:
+            if not isinstance(record, dict):
+                raise ValueError("Pinterest daily metric record has an unexpected shape")
+            raw_date = record.get("date")
+            if not isinstance(raw_date, str):
+                raise ValueError("Pinterest daily metric date is missing or invalid")
+            try:
+                observation_date = date.fromisoformat(raw_date)
+            except ValueError as exc:
+                raise ValueError("Pinterest daily metric date is invalid") from exc
+            if observation_date.isoformat() != raw_date:
+                raise ValueError("Pinterest daily metric date must use UTC YYYY-MM-DD")
+            if observation_date in seen_in_source:
+                raise ValueError("duplicate daily metric date")
+            seen_in_source.add(observation_date)
+
+            status = record.get("data_status")
+            if status is not None and (not isinstance(status, str) or len(status) > 80):
+                raise ValueError("Pinterest daily metric data_status is invalid")
+            raw_values = record.get("metrics")
+            if raw_values is None:
+                raw_values = {}
+            if not isinstance(raw_values, dict):
+                raise ValueError("Pinterest daily metric values have an unexpected shape")
+
+            existing = merged.get(observation_date)
+            if existing is None:
+                existing = {
+                    "observation_date": observation_date,
+                    "data_status": status,
+                    "metrics": {metric.lower(): None for metric in METRICS},
+                }
+                merged[observation_date] = existing
+            elif status is not None:
+                previous_status = existing["data_status"]
+                if previous_status is not None and previous_status != status:
+                    raise ValueError("conflicting daily metric data_status values for date")
+                existing["data_status"] = status
+
+            values = existing["metrics"]
+            for metric in METRICS:
+                value = raw_values.get(metric, raw_values.get(metric.lower()))
+                parsed = None if value is None else _number(value)
+                key = metric.lower()
+                if parsed is not None and values[key] is not None and values[key] != parsed:
+                    raise ValueError("conflicting daily metric values for date")
+                if parsed is not None:
+                    values[key] = parsed
+
+    return [merged[day] for day in sorted(merged)]
+
+
+def _utc_today() -> date:
+    """Return the provider's required UTC date boundary, independent of server locale."""
+    return datetime.now(timezone.utc).date()
+
 
 LEARNING_LOOP_BUDGET_SECONDS = 85.0
 PIN_ANALYTICS_TIMEOUT_SECONDS = 10.0
@@ -129,12 +205,14 @@ def _insert_learning_pin_result(
     safe_error_code: str | None = None,
     retry_attempts: int = 0,
     snapshot_saved: bool = False,
+    daily_observations_saved: int = 0,
 ) -> None:
     conn.execute(
         """INSERT INTO learning_loop_pin_results
            (run_id, publication_id, pinterest_pin_id, status, failure_stage,
-            http_status, provider_request_id, safe_error_code, retry_attempts, snapshot_saved)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            http_status, provider_request_id, safe_error_code, retry_attempts, snapshot_saved,
+            daily_observations_saved)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
            ON CONFLICT (run_id, publication_id) DO UPDATE SET
              status = EXCLUDED.status,
              failure_stage = EXCLUDED.failure_stage,
@@ -143,10 +221,12 @@ def _insert_learning_pin_result(
              safe_error_code = EXCLUDED.safe_error_code,
              retry_attempts = EXCLUDED.retry_attempts,
              snapshot_saved = EXCLUDED.snapshot_saved,
+             daily_observations_saved = EXCLUDED.daily_observations_saved,
              created_at = now()""",
         (
             run_id, pin["publication_id"], pin["pinterest_pin_id"], status,
-            failure_stage, http_status, request_id, safe_error_code, retry_attempts, snapshot_saved,
+            failure_stage, http_status, request_id, safe_error_code, retry_attempts,
+            snapshot_saved, daily_observations_saved,
         ),
     )
     conn.execute(
@@ -155,9 +235,10 @@ def _insert_learning_pin_result(
              pins_succeeded = pins_succeeded + CASE WHEN %s = 'succeeded' THEN 1 ELSE 0 END,
              pins_failed = pins_failed + CASE WHEN %s = 'failed' THEN 1 ELSE 0 END,
              pins_deferred = pins_deferred + CASE WHEN %s = 'deferred' THEN 1 ELSE 0 END,
-             snapshots_saved = snapshots_saved + CASE WHEN %s THEN 1 ELSE 0 END
+             snapshots_saved = snapshots_saved + CASE WHEN %s THEN 1 ELSE 0 END,
+             daily_observations_saved = daily_observations_saved + %s
            WHERE id = %s""",
-        (status, status, status, status, snapshot_saved, run_id),
+        (status, status, status, status, snapshot_saved, daily_observations_saved, run_id),
     )
 
 
@@ -177,8 +258,9 @@ def _persist_learning_snapshot_and_result(
     http_status: int,
     request_id: str | None,
     retry_attempts: int,
+    daily_observations: list[dict[str, object]],
 ) -> None:
-    """Commit a successful snapshot and its telemetry row atomically."""
+    """Commit period and daily snapshots plus their telemetry in one transaction."""
     with connection_factory() as conn:
         conn.execute(
             """INSERT INTO pin_analytics_snapshots
@@ -191,9 +273,21 @@ def _persist_learning_snapshot_and_result(
                 period_start, period_end, json.dumps(metrics),
             ),
         )
+        for observation in daily_observations:
+            conn.execute(
+                """INSERT INTO pin_analytics_daily_observations
+                   (run_id, publication_id, pinterest_pin_id, observation_date, data_status, metrics)
+                   VALUES (%s, %s, %s, %s, %s, %s::jsonb)""",
+                (
+                    run_id, pin["publication_id"], pin["pinterest_pin_id"],
+                    observation["observation_date"], observation["data_status"],
+                    json.dumps(observation["metrics"]),
+                ),
+            )
         _insert_learning_pin_result(
             conn, run_id, pin, status="succeeded", http_status=http_status,
             request_id=request_id, retry_attempts=retry_attempts, snapshot_saved=True,
+            daily_observations_saved=len(daily_observations),
         )
 
 
@@ -210,6 +304,7 @@ def _finish_learning_run(
     snapshots_saved: int,
     failure_summary: dict[str, int],
     elapsed_ms: int,
+    daily_observations_saved: int = 0,
 ) -> None:
     with connection_factory() as conn:
         conn.execute(
@@ -217,11 +312,13 @@ def _finish_learning_run(
                  status = %s, completed_at = now(),
                  pins_selected = %s, pins_checked = %s, pins_succeeded = %s,
                  pins_failed = %s, pins_deferred = %s, snapshots_saved = %s,
+                 daily_observations_saved = %s,
                  safe_error_summary = %s::jsonb, elapsed_ms = %s
                WHERE id = %s""",
             (
                 status, pins_selected, pins_checked, pins_succeeded, pins_failed,
-                pins_deferred, snapshots_saved, json.dumps(failure_summary), elapsed_ms, run_id,
+                pins_deferred, snapshots_saved, daily_observations_saved,
+                json.dumps(failure_summary), elapsed_ms, run_id,
             ),
         )
 
@@ -303,7 +400,7 @@ def run_learning_loop(payload: LearningRequest) -> dict[str, object]:
 
     started = time.monotonic()
     deadline = started + LEARNING_LOOP_BUDGET_SECONDS
-    today = date.today()
+    today = _utc_today()
     start = today - timedelta(days=payload.period_days)
     try:
         run_id = _start_learning_run(connection, payload.account_id, start, today)
@@ -347,7 +444,8 @@ def run_learning_loop(payload: LearningRequest) -> dict[str, object]:
     try:
         with connection() as conn:
             pins = conn.execute(
-                """SELECT id AS publication_id, product_id, content_version_id, pinterest_pin_id
+                """SELECT id AS publication_id, product_id, content_version_id, pinterest_pin_id,
+                          pinterest_created_at
                    FROM pin_publications
                    WHERE status = 'succeeded' AND pinterest_pin_id IS NOT NULL AND account_id = %s
                    ORDER BY updated_at DESC""",
@@ -376,7 +474,8 @@ def run_learning_loop(payload: LearningRequest) -> dict[str, object]:
         return {
             "ok": True, "run_id": run_id, "pins_selected": 0, "pins_checked": 0,
             "pins_succeeded": 0, "pins_failed": 0, "pins_deferred": 0,
-            "snapshots_saved": 0, "insights": [], "period": {"start": start.isoformat(), "end": today.isoformat()},
+            "snapshots_saved": 0, "daily_observations_saved": 0,
+            "insights": [], "period": {"start": start.isoformat(), "end": today.isoformat()},
             "failure_summary": {},
             "learning_status": "waiting_for_published_pins", "model_trained": False,
             "note": "No confirmed published Pins exist for this account; no metrics or training data were fabricated.",
@@ -384,6 +483,7 @@ def run_learning_loop(payload: LearningRequest) -> dict[str, object]:
 
     results: list[dict[str, object]] = []
     pins_checked = pins_succeeded = pins_failed = pins_deferred = snapshots_saved = 0
+    daily_observations_saved = 0
     telemetry_persistence_errors = 0
     with httpx.Client(timeout=httpx.Timeout(PIN_ANALYTICS_TIMEOUT_SECONDS, connect=PIN_ANALYTICS_CONNECT_TIMEOUT_SECONDS)) as client:
         for index, pin in enumerate(pins):
@@ -451,6 +551,12 @@ def run_learning_loop(payload: LearningRequest) -> dict[str, object]:
                     if not isinstance(raw, dict):
                         raise ValueError("Pinterest analytics response has an unexpected shape")
                     metrics = _extract_metrics(raw)
+                    daily_observations = _extract_daily_observations(raw)
+                    if any(
+                        item["observation_date"] < start or item["observation_date"] > today
+                        for item in daily_observations
+                    ):
+                        raise ValueError("Pinterest daily metric date is outside the requested UTC period")
                 except Exception:
                     failure = {
                         "failure_stage": "analytics_payload",
@@ -466,11 +572,13 @@ def run_learning_loop(payload: LearningRequest) -> dict[str, object]:
                         http_status=int(response.status_code),
                         request_id=_safe_provider_request_id(response, secret=credential["access_token"]),
                         retry_attempts=retry_attempts,
+                        daily_observations=daily_observations,
                     )
                     impressions = metrics["impression"]
                     outbound = metrics["outbound_click"]
                     results.append({
                         "pin_id": pin["pinterest_pin_id"], "ok": True, "metrics": metrics,
+                        "daily_observations_saved": len(daily_observations),
                         "outbound_click_rate": (
                             round(outbound / impressions, 4)
                             if impressions is not None and impressions > 0 and outbound is not None else None
@@ -479,6 +587,7 @@ def run_learning_loop(payload: LearningRequest) -> dict[str, object]:
                     pins_checked += 1
                     pins_succeeded += 1
                     snapshots_saved += 1
+                    daily_observations_saved += len(daily_observations)
                     continue
                 except Exception:
                     failure = {
@@ -548,6 +657,7 @@ def run_learning_loop(payload: LearningRequest) -> dict[str, object]:
             connection, run_id, status=run_status, pins_selected=pins_selected,
             pins_checked=pins_checked, pins_succeeded=pins_succeeded, pins_failed=pins_failed,
             pins_deferred=pins_deferred, snapshots_saved=snapshots_saved,
+            daily_observations_saved=daily_observations_saved,
             failure_summary=failure_summary,
             elapsed_ms=max(0, int((time.monotonic() - started) * 1000)),
         )
@@ -563,6 +673,7 @@ def run_learning_loop(payload: LearningRequest) -> dict[str, object]:
         "pins_failed": pins_failed,
         "pins_deferred": pins_deferred,
         "snapshots_saved": snapshots_saved,
+        "daily_observations_saved": daily_observations_saved,
         "period": {"start": start.isoformat(), "end": today.isoformat()},
         "aggregate_metrics": {
             "impressions": total_impressions, "saves": total_saves,
