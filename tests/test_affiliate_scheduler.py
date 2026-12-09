@@ -294,3 +294,30 @@ def test_worker_releases_claim_if_campaign_expires_before_publication(monkeypatc
     assert workflow_calls == []
     release = next(query for query, _ in statements if "SET status = 'queued'" in query)
     assert "locked_at = NULL" in release
+
+
+def test_worker_skips_expiry_transition_until_migration_020_is_applied(monkeypatch):
+    from contextlib import contextmanager
+    from app import affiliate_scheduler
+
+    statements = []
+
+    class Result:
+        def fetchone(self):
+            return None
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append(query)
+            return Result()
+
+    @contextmanager
+    def fake_connection():
+        yield FakeConnection()
+
+    monkeypatch.setattr(affiliate_scheduler, "connection", fake_connection)
+    result = affiliate_scheduler.run_one_due_job()
+
+    assert result == {"claimed": False, "processed": False, "reason": "no_due_job"}
+    assert any("schema_migrations" in query for query in statements)
+    assert not any("SET status = 'expired'" in query for query in statements)
