@@ -1154,3 +1154,17 @@ This section supersedes any earlier statement that the current production deploy
 - **50 queued jobs remain on the expired active schedule** (previously 51; one was processed by the live worker). The PR #78 expiry guard is not merged/deployed on `main`.
 - This is a confirmed production risk, not merely a code-review concern. No production database write, manual dispatch, pause, cancellation, migration, deployment, or Pinterest write was initiated by this verification.
 - **Owner decision is now required:** explicitly authorize pausing/disabling the production Affiliate Scheduler Worker to prevent further out-of-window publication, or explicitly accept the continued risk until PR #78 is reviewed and separately released. Do not cancel/delete the 50 queued jobs without a separate approved disposition.
+
+
+### Scheduler pause, Render deploy, and PR #78 continuation — 2026-12-09 17:10 PKT
+
+This update supersedes earlier statements that no production scheduler change or deployment occurred.
+
+- Owner explicitly approved pausing the production Affiliate Scheduler Worker. The main-branch workflow `.github/workflows/affiliate-scheduler-worker.yml` was removed in commit `af4a3c7e21bfd434a91d62c3fc404a13b8a76a30`. GitHub API confirms workflow ID `406901949` state `deleted`; no newer scheduled run was found after historical run #103 (`48213459757`).
+- Render auto-deploy is enabled on main. The workflow-removal commit automatically triggered Render deployment `dep-dcck5l49v7es73arfad0`, which is `live`. This deployed the existing application code with the GitHub worker workflow removed; it did NOT include PR #78's application-code guard or migration.
+- The Render service remains active. Deleting the cron workflow stops that known scheduled caller only; it does not disable the authenticated `/affiliate-scheduler/run-due` endpoint or prevent another authorized caller from invoking it.
+- Production schedule #2 remains `active`, `America/New_York`, ended `2026-12-04`. Last read-only evidence: 11 successful Pins completed after campaign end; 50 queued jobs remain. No production database migration, row update, queue cancellation, credential change, or Pinterest write was made.
+- PR #78 now includes migration `020_expired_affiliate_schedule_status.sql` and a P2 lifecycle correction: the worker changes ended active schedules to `expired` while preserving queued job rows, releasing the unique active-account slot. A new PostgreSQL integration regression proves expired state, queue preservation, and replacement schedule activation.
+- TDD RED was observed on commit `22b17f9d7971c5840de08abc0123d5fc27dacc58` (188 passed, 1 skipped, 1 failure at the new expected assertion). GREEN on implementation commit `5d0c82d4625367ab8ada8c1d880138a3c934f6e2`: CI passed, 189 passed, 1 skipped; Bandit passed and pip-audit found no known vulnerabilities. Latest docs head `0274685db77d15c7cdc31607fa8812740f5276c3` also passed Python CI run `48298684034` and Python tests run `48298683970`.
+- Fresh Codex review was requested against PR #78's latest head `0274685db77d15c7cdc31607fa8812740f5276c3`; review receipt is pending. PR #78 remains OPEN / NOT MERGED. PR #77 and Hub PR #22 remain unmerged.
+- No merge, production database migration, job disposition, credential rotation, or further deployment was authorized. Production remains NO-GO. The approved sanitized export/restore rehearsal is still blocked on operator export into the isolated Neon target; do not move production data through chat, shell, CI variables, logs, or PR documents.
