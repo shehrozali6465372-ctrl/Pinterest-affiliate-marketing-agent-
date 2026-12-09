@@ -297,6 +297,30 @@ def _fetch_pin_analytics_with_retries(
 
 
 @router.post("/run", dependencies=[Depends(_require_api_key)])
+def _select_published_pins(account_id: str) -> list[dict[str, object]]:
+    """Select least-recently attempted Pins first; deferred rows do not count as attempts."""
+    with connection() as conn:
+        return conn.execute(
+            """
+            SELECT p.id AS publication_id, p.product_id, p.content_version_id,
+                   p.pinterest_pin_id, attempted.last_attempted_at
+            FROM pin_publications p
+            LEFT JOIN LATERAL (
+                SELECT MAX(r.created_at) AS last_attempted_at
+                FROM learning_loop_pin_results r
+                WHERE r.publication_id = p.id
+                  AND r.status IN ('succeeded', 'failed')
+            ) attempted ON TRUE
+            WHERE p.status = 'succeeded'
+              AND p.pinterest_pin_id IS NOT NULL
+              AND p.account_id = %s
+            ORDER BY attempted.last_attempted_at ASC NULLS FIRST,
+                     p.updated_at DESC, p.id ASC
+            """,
+            (account_id,),
+        ).fetchall()
+
+
 def run_learning_loop(payload: LearningRequest) -> dict[str, object]:
     """Fetch real analytics, persist immutable run/Pin outcomes, and never fabricate ML."""
     from app.database import connection
@@ -345,14 +369,7 @@ def run_learning_loop(payload: LearningRequest) -> dict[str, object]:
         raise HTTPException(status_code=503, detail="Stored Pinterest credential lookup failed.") from None
 
     try:
-        with connection() as conn:
-            pins = conn.execute(
-                """SELECT id AS publication_id, product_id, content_version_id, pinterest_pin_id
-                   FROM pin_publications
-                   WHERE status = 'succeeded' AND pinterest_pin_id IS NOT NULL AND account_id = %s
-                   ORDER BY updated_at DESC""",
-                (payload.account_id,),
-            ).fetchall()
+        pins = _select_published_pins(payload.account_id)
     except Exception:
         finish_failed_run("published_pin_query_failed")
         raise HTTPException(status_code=503, detail="Could not read confirmed publication records.") from None
