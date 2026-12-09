@@ -161,11 +161,15 @@ def test_worker_calls_workflow_with_supported_signature_without_publishing(monke
         "idempotency_key": "scheduler-test-idempotency-key",
         "attempt_count": 1,
         "source_id": 33,
+        "local_run_date": date.today(),
     }
     details = {
         "account_id": "pinterest:123",
         "board_name": "Home Finds",
         "board_description": "Kitchen organization",
+        "timezone": "UTC",
+        "starts_on": date.today() - timedelta(days=1),
+        "ends_on": date.today() + timedelta(days=1),
         "product_name": "Organizer",
         "product_details": "Kitchen drawer organizer",
         "affiliate_url": "https://example.com/item",
@@ -211,3 +215,109 @@ def test_worker_calls_workflow_with_supported_signature_without_publishing(monke
     payload, key = workflow_calls[0]
     assert payload.product_name == "Organizer"
     assert key == claimed["idempotency_key"]
+
+
+def test_schedule_window_is_inclusive_in_the_schedule_timezone():
+    from datetime import datetime, timezone
+    from app.affiliate_scheduler import _schedule_window_is_open
+
+    starts_on = date(2026, 12, 3)
+    ends_on = date(2026, 12, 4)
+
+    # New York is still on the inclusive end date at 23:59 local time.
+    assert _schedule_window_is_open(
+        "America/New_York", starts_on, ends_on,
+        now=datetime(2026, 12, 5, 4, 59, tzinfo=timezone.utc),
+    ) is True
+    # At midnight in New York, the campaign window has expired.
+    assert _schedule_window_is_open(
+        "America/New_York", starts_on, ends_on,
+        now=datetime(2026, 12, 5, 5, 0, tzinfo=timezone.utc),
+    ) is False
+    # A schedule cannot be used before its inclusive start date either.
+    assert _schedule_window_is_open(
+        "America/New_York", starts_on, ends_on,
+        now=datetime(2026, 12, 3, 4, 59, tzinfo=timezone.utc),
+    ) is False
+
+
+def test_worker_releases_claim_if_campaign_expires_before_publication(monkeypatch):
+    from contextlib import contextmanager
+    from datetime import datetime, timezone
+    from app import affiliate_scheduler, workflow
+
+    expired_on = datetime.now(timezone.utc).date() - timedelta(days=1)
+    claimed = {
+        "id": 701, "schedule_id": 91, "idempotency_key": "expired-schedule-job-701",
+        "attempt_count": 1, "source_id": 33, "local_run_date": expired_on,
+    }
+    details = {
+        "account_id": "pinterest:test-expired", "board_name": "Home Finds",
+        "board_description": "Test fixture", "product_name": "Organizer",
+        "product_details": "Disposable test fixture", "affiliate_url": "https://example.invalid/item",
+        "timezone": "UTC", "starts_on": expired_on - timedelta(days=29), "ends_on": expired_on,
+    }
+    statements = []
+    workflow_calls = []
+
+    class Result:
+        def __init__(self, row=None):
+            self.row = row
+        def fetchone(self):
+            return self.row
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            if "WITH candidate AS" in query:
+                return Result(claimed)
+            if "SELECT s.account_id, s.board_name" in query:
+                return Result(details)
+            return Result()
+
+    @contextmanager
+    def fake_connection():
+        yield FakeConnection()
+
+    def fake_workflow(payload, *, idempotency_key):
+        workflow_calls.append((payload, idempotency_key))
+        return {"published": False, "already_published": False, "product_id": 1, "pin_id": None}
+
+    monkeypatch.setattr(affiliate_scheduler, "connection", fake_connection)
+    monkeypatch.setattr(workflow, "publish_product_end_to_end", fake_workflow)
+
+    result = affiliate_scheduler.run_one_due_job()
+
+    assert result["claimed"] is True
+    assert result["processed"] is False
+    assert result["reason"] == "schedule_expired_before_publish"
+    assert workflow_calls == []
+    release = next(query for query, _ in statements if "SET status = 'queued'" in query)
+    assert "locked_at = NULL" in release
+
+
+def test_worker_skips_expiry_transition_until_migration_020_is_applied(monkeypatch):
+    from contextlib import contextmanager
+    from app import affiliate_scheduler
+
+    statements = []
+
+    class Result:
+        def fetchone(self):
+            return None
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append(query)
+            return Result()
+
+    @contextmanager
+    def fake_connection():
+        yield FakeConnection()
+
+    monkeypatch.setattr(affiliate_scheduler, "connection", fake_connection)
+    result = affiliate_scheduler.run_one_due_job()
+
+    assert result == {"claimed": False, "processed": False, "reason": "no_due_job"}
+    assert any("schema_migrations" in query for query in statements)
+    assert not any("SET status = 'expired'" in query for query in statements)

@@ -1,5 +1,53 @@
 # Affiliate Product URL Manager and 30-Day Scheduler
 
+## Current operational status — 2026-12-09 17:08 PKT (authoritative)
+
+This section supersedes historical verification notes and earlier incident counts below.
+
+### P0 expired-schedule guard and P2 lifecycle correction
+
+- PR #78 is OPEN and NOT MERGED: https://github.com/shehrozali6465372-ctrl/Pinterest-affiliate-marketing-agent-/pull/78.
+- Latest branch head: `5d0c82d4625367ab8ada8c1d880138a3c934f6e2`.
+- The worker refuses claims outside the inclusive campaign window in the schedule's IANA timezone and re-checks immediately before publication.
+- Migration `020_expired_affiliate_schedule_status.sql` adds the explicit `expired` schedule state.
+- At worker start, active schedules whose local date is later than `ends_on` become `expired` only after `schema_migrations` records `020_expired_affiliate_schedule_status.sql`. Before that migration is applied, the transition is skipped (so the old CHECK constraint cannot reject the new value); the claim predicates still block jobs outside the inclusive campaign window. Their queued job rows remain untouched. After migration, the next authorized worker invocation releases the unique active-account schedule slot without silently cancelling or deleting queued work.
+- Candidate selection locks both job and schedule rows. The in-flight publication behavior remains bounded: a job already claimed before expiry may finish; no later queued job can be claimed from an expired schedule.
+- A new PostgreSQL regression test proves the schedule becomes `expired`, the queued job remains `queued` with no attempt/lock mutation, and a replacement active schedule can be created for the same account.
+
+### Latest CI evidence
+
+- Red test commit `22b17f9d7971c5840de08abc0123d5fc27dacc58`: Python CI failed exactly because the expired schedule remained `active` (188 passed, 1 skipped, 1 regression failure). This reproduced Codex's P2 finding.
+- Green head `5d0c82d4625367ab8ada8c1d880138a3c934f6e2`: Python CI run `48298319982` PASSED; full PostgreSQL-backed suite: 189 passed, 1 skipped. Bandit passed; pip-audit reported no known vulnerabilities.
+- Python tests run `48298320136` PASSED.
+- One Starlette/httpx deprecation warning and GitHub Actions Node 20 runtime deprecation warning remain non-blocking.
+- Fresh Codex review has been requested against the latest head; its receipt is still pending. Do not treat the older review of `b696719` as review of the current code.
+
+### Production incident and operational boundary
+
+- Production schedule #2 remains `active`, timezone `America/New_York`, `ends_on=2026-12-04`; last read-only verification found 11 successful Pins with non-null Pinterest Pin IDs completed after the campaign window and 50 queued jobs still present.
+- The production GitHub Actions worker workflow was removed from `main` in commit `af4a3c7e21bfd434a91d62c3fc404a13b8a76a30`. GitHub API reports workflow ID `406901949` state `deleted`; the latest historical scheduled run is run #103 (`48213459757`). No newer scheduled run was present in the inspected Actions history.
+- Important: Render auto-deploy is enabled on `main`. The workflow-removal commit triggered Render deployment `dep-dcck5l49v7es73arfad0`, now `live`. This deployment contains no application-code guard; it only deploys the main-branch code plus the removed GitHub workflow file.
+- The Render service remains active and the protected `/affiliate-scheduler/run-due` endpoint is not disabled by deleting the GitHub workflow. Other authenticated callers could still invoke it. The expired schedule in production remains active because migration 020 and PR #78 code have not been merged/deployed.
+- The 50 queued production jobs remain untouched. No production DB migration, row mutation, job cancellation, Pinterest write, credential change, or PR merge was performed.
+- Production remains NO-GO. Keep PR #78 unmerged until fresh review and all required checks complete. Merge/deploy and any production queued-job disposition require separate explicit authorization.
+
+### Migration compatibility and deployment ordering
+
+- The Render Agent service auto-deploys commits to `main`; merging application code can deploy before an operator applies the additive migration.
+- The worker therefore checks the `schema_migrations` ledger before writing status `expired`. If migration 020 is absent, no incompatible status update is attempted; the timezone-aware candidate predicates still prevent any expired job from being claimed or published.
+- Migration 020 must still be applied explicitly under a separate owner-approved production migration action. Once recorded, the next authorized worker invocation performs the `active` → `expired` transition. Application startup does not auto-run migrations.
+- The GitHub cron workflow remains removed. Do not manually dispatch the worker as a test; the authenticated endpoint may still be called by other authorized clients.
+
+### Next release gates
+
+1. Obtain fresh Codex review of the exact latest head and resolve any findings.
+2. Verify the full required CI matrix and migration ordering against the release branch.
+3. Obtain explicit owner authorization before merging/deploying the guard.
+4. After authorized deployment, verify the live Render commit and that the expired production schedule is marked `expired` while all 50 queued rows remain unchanged.
+5. Decide queued-job disposition separately; do not cancel/delete/expire those jobs implicitly.
+6. Recheck whether any other authenticated caller can invoke the worker endpoint; GitHub cron removal alone is not a complete endpoint kill switch.
+
+
 ## Target behaviour
 - Register up to 10 affiliate product sources for one schedule.
 - Preserve each affiliate URL exactly as submitted, including tracking query parameters.
@@ -63,3 +111,8 @@ The current PR does not run step 3, does not alter Render settings or GitHub sec
 - A schedule cannot start on a past local calendar date. Its configured posting slots use the schedule's IANA timezone.
 - Pause cancels queued work; a job already claimed and running may finish. The API response explicitly reports this.
 - A missing/disabled product source is marked failed and the schedule is still eligible to complete.
+
+
+## Production incident recheck — 2026-12-09 (historical evidence)
+
+The read-only incident evidence above is superseded by the authoritative operational status section at the top of this document. Earlier counts of 51 queued jobs and earlier statements that no worker pause or deployment occurred are historical snapshots, not current state.
