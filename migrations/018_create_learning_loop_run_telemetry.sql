@@ -54,3 +54,9 @@ CREATE INDEX IF NOT EXISTS learning_loop_pin_results_run_idx
     ON learning_loop_pin_results (run_id, status);
 CREATE INDEX IF NOT EXISTS learning_loop_pin_results_pin_idx
     ON learning_loop_pin_results (pinterest_pin_id, created_at DESC);
+
+-- Support fair per-Pin selection by last actual provider attempt. Deferred
+-- rows are excluded by the query and do not advance a Pin's attempt timestamp.
+CREATE INDEX IF NOT EXISTS learning_loop_pin_results_publication_attempt_idx
+    ON learning_loop_pin_results (publication_id, created_at DESC)
+    WHERE status IN ('succeeded', 'failed');
